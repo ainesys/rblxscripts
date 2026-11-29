@@ -639,14 +639,17 @@ end)
 
 local espLookRange = 100
 local espLookColor = Color3.fromRGB(55, 145, 255)
+local espChams = false
 
 local function removeESP(who)
 	local objects = espObjects[who]
 	if objects then
 		objects.billboard:Destroy()
-		objects.chams:Destroy()
+		if objects.chams then objects.chams:Destroy() end
 		objects.lookTracer:Destroy()
-		for _, edge in ipairs(objects.edges) do edge:Destroy() end
+		if objects.edges then
+			for _, edge in ipairs(objects.edges) do edge:Destroy() end
+		end
 		espObjects[who] = nil
 	end
 end
@@ -659,6 +662,16 @@ quickToggle("ESP", 0, function(update)
 	espElapsed = 0.1
 	update(esp)
 end, true)
+local espModeButton = button(right, "ESP: BOX", UDim2.fromOffset(-90, 0), UDim2.fromOffset(80, 44))
+espModeButton.Name = "ESPModeButton"
+espModeButton.TextSize = 12
+connect(espModeButton.Activated, function()
+	espChams = not espChams
+	espModeButton.Text = espChams and "ESP: CHAMS" or "ESP: BOX"
+	clearESP()
+	espElapsed = 0.1
+end)
+
 local function updateESP()
 	for _, who in ipairs(Players:GetPlayers()) do
 		if who ~= player then
@@ -677,11 +690,6 @@ local function updateESP()
 					name.TextXAlignment = Enum.TextXAlignment.Center
 					name.TextStrokeTransparency = 0.2
 					name.TextStrokeColor3 = Color3.new(0, 0, 0)
-					local chams = make("Highlight", {
-						Name = "PlayerChams", Adornee = character, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
-						FillColor = colors.accent, FillTransparency = 0.65,
-						OutlineColor = colors.accent, OutlineTransparency = 0.15,
-					}, character)
 					local lookTracer = make("BoxHandleAdornment", {
 						Name = "PlayerLookTracer", AlwaysOnTop = true, Visible = false,
 						ZIndex = 2, Color3 = espLookColor,
@@ -689,17 +697,25 @@ local function updateESP()
 					local lookRayParams = RaycastParams.new()
 					lookRayParams.FilterType = Enum.RaycastFilterType.Exclude
 					lookRayParams.FilterDescendantsInstances = {character}
-					local edges = {}
-					for index = 1, 12 do
-						edges[index] = make("BoxHandleAdornment", {
-							Name = "PlayerBoxEdge", Adornee = root, AlwaysOnTop = true,
-							ZIndex = 1, Color3 = colors.accent, Transparency = 0.1,
-						}, gui)
-					end
 					objects = {
-						character = character, billboard = billboard, name = name, edges = edges,
-						chams = chams, lookTracer = lookTracer, lookRayParams = lookRayParams,
+						character = character, billboard = billboard,
+						lookTracer = lookTracer, lookRayParams = lookRayParams,
 					}
+					name.Text = who.DisplayName .. "(@" .. who.Name .. ")"
+					if espChams then
+						objects.chams = make("Highlight", {
+							Name = "PlayerChams", Adornee = character, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+							FillColor = colors.accent, FillTransparency = 0.65, OutlineTransparency = 1,
+						}, character)
+					else
+						objects.edges = {}
+						for index = 1, 12 do
+							objects.edges[index] = make("BoxHandleAdornment", {
+								Name = "PlayerBoxEdge", Adornee = root, AlwaysOnTop = true,
+								ZIndex = 1, Color3 = colors.accent, Transparency = 0.1,
+							}, gui)
+						end
+					end
 					espObjects[who] = objects
 				end
 				local head = character:FindFirstChild("Head")
@@ -718,28 +734,33 @@ local function updateESP()
 					lookTracer.Visible = false
 					lookTracer.Adornee = nil
 				end
-				local bounds, size = character:GetBoundingBox()
-				local relative = root.CFrame:ToObjectSpace(bounds)
-				local edgeIndex = 0
-				for _, a in ipairs({-1, 1}) do
-					for _, b in ipairs({-1, 1}) do
-						for axis = 1, 3 do
-							edgeIndex = edgeIndex + 1
-							local edge = objects.edges[edgeIndex]
-							local offset = axis == 1 and Vector3.new(0, a * size.Y / 2, b * size.Z / 2)
-								or axis == 2 and Vector3.new(a * size.X / 2, 0, b * size.Z / 2)
-								or Vector3.new(a * size.X / 2, b * size.Y / 2, 0)
-							edge.Adornee = root
-							edge.Size = axis == 1 and Vector3.new(size.X, 0.035, 0.035)
-								or axis == 2 and Vector3.new(0.035, size.Y, 0.035)
-								or Vector3.new(0.035, 0.035, size.Z)
-							edge.CFrame = relative * CFrame.new(offset)
+				if objects.edges then
+					local bounds, size = character:GetBoundingBox()
+					local relative = root.CFrame:ToObjectSpace(bounds)
+					local edgeIndex = 0
+					for _, a in ipairs({-1, 1}) do
+						for _, b in ipairs({-1, 1}) do
+							for axis = 1, 3 do
+								edgeIndex = edgeIndex + 1
+								local edge = objects.edges[edgeIndex]
+								local offset = axis == 1 and Vector3.new(0, a * size.Y / 2, b * size.Z / 2)
+									or axis == 2 and Vector3.new(a * size.X / 2, 0, b * size.Z / 2)
+									or Vector3.new(a * size.X / 2, b * size.Y / 2, 0)
+								edge.Adornee = root
+								edge.Size = axis == 1 and Vector3.new(size.X, 0.035, 0.035)
+									or axis == 2 and Vector3.new(0.035, size.Y, 0.035)
+									or Vector3.new(0.035, 0.035, size.Z)
+								edge.CFrame = relative * CFrame.new(offset)
+							end
 						end
 					end
+					objects.billboard.Adornee = root
+					objects.billboard.StudsOffsetWorldSpace = Vector3.new(0, bounds.Position.Y - root.Position.Y + size.Y / 2 + 0.7, 0)
+				else
+					local anchor = lookTracer.Adornee or root
+					objects.billboard.Adornee = anchor
+					objects.billboard.StudsOffsetWorldSpace = Vector3.new(0, anchor.Size.Y / 2 + 0.7, 0)
 				end
-				objects.billboard.Adornee = root
-				objects.billboard.StudsOffsetWorldSpace = Vector3.new(0, bounds.Position.Y - root.Position.Y + size.Y / 2 + 0.7, 0)
-				objects.name.Text = who.DisplayName .. "(@" .. who.Name .. ")"
 			end
 		end
 	end
