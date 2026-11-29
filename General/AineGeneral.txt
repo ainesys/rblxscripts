@@ -637,10 +637,15 @@ connect(teleportButton.Activated, function(input)
 		and input.UserInputType ~= Enum.UserInputType.MouseButton1) then teleportSaved() end
 end)
 
+local espLookRange = 100
+local espLookColor = Color3.fromRGB(55, 145, 255)
+
 local function removeESP(who)
 	local objects = espObjects[who]
 	if objects then
 		objects.billboard:Destroy()
+		objects.chams:Destroy()
+		objects.lookTracer:Destroy()
 		for _, edge in ipairs(objects.edges) do edge:Destroy() end
 		espObjects[who] = nil
 	end
@@ -672,6 +677,18 @@ local function updateESP()
 					name.TextXAlignment = Enum.TextXAlignment.Center
 					name.TextStrokeTransparency = 0.2
 					name.TextStrokeColor3 = Color3.new(0, 0, 0)
+					local chams = make("Highlight", {
+						Name = "PlayerChams", Adornee = character, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+						FillColor = colors.accent, FillTransparency = 0.65,
+						OutlineColor = colors.accent, OutlineTransparency = 0.15,
+					}, character)
+					local lookTracer = make("BoxHandleAdornment", {
+						Name = "PlayerLookTracer", AlwaysOnTop = true, Visible = false,
+						ZIndex = 2, Color3 = espLookColor,
+					}, gui)
+					local lookRayParams = RaycastParams.new()
+					lookRayParams.FilterType = Enum.RaycastFilterType.Exclude
+					lookRayParams.FilterDescendantsInstances = {character}
 					local edges = {}
 					for index = 1, 12 do
 						edges[index] = make("BoxHandleAdornment", {
@@ -679,8 +696,27 @@ local function updateESP()
 							ZIndex = 1, Color3 = colors.accent, Transparency = 0.1,
 						}, gui)
 					end
-					objects = {character = character, billboard = billboard, name = name, edges = edges}
+					objects = {
+						character = character, billboard = billboard, name = name, edges = edges,
+						chams = chams, lookTracer = lookTracer, lookRayParams = lookRayParams,
+					}
 					espObjects[who] = objects
+				end
+				local head = character:FindFirstChild("Head")
+				local lookTracer = objects.lookTracer
+				if head and head:IsA("BasePart") then
+					local headFrame = head.CFrame
+					local hit = workspace:Raycast(headFrame.Position, headFrame.LookVector * espLookRange, objects.lookRayParams)
+					local length = hit and hit.Distance or espLookRange
+					lookTracer.Adornee = head
+					lookTracer.Visible = length > 0
+					if length > 0 then
+						lookTracer.Size = Vector3.new(0.06, 0.06, length)
+						lookTracer.CFrame = CFrame.new(0, 0, -length / 2)
+					end
+				else
+					lookTracer.Visible = false
+					lookTracer.Adornee = nil
 				end
 				local bounds, size = character:GetBoundingBox()
 				local relative = root.CFrame:ToObjectSpace(bounds)
