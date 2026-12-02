@@ -5,7 +5,7 @@ from luaparser import ast
 root = Path(__file__).resolve().parents[2]
 source = (root / "mm2/updYarhm.txt").read_text(encoding="utf-8")
 start = source.index("function AineRuntime.retirePreviousUI")
-end = source.index("\n-- scrypt (RFC 7914)", start)
+end = source.index("\n-- Identity is configured", start)
 bootstrap = source[start:end]
 ast.parse(bootstrap)
 assert "forsaken" not in source.lower()
@@ -47,3 +47,9 @@ assert(unrelated.Parent==services.CoreGui)
 assert(renamed.Parent==nil and nested.Parent==nil)
 ''')
 print("PASS: rerun closes previous runtime and removes old screen UI from CoreGui, hidden GUI, and PlayerGui; unrelated UI survives; Forsaken module/tab removed; menu controller syntax passes.")
+
+mm2 = source[source.index("local function XEEC_routine()"):source.index("local function", source.index("local function XEEC_routine()") + 30)]
+assert 'if not AineRuntime.isMM2 then return end' in mm2
+controller = source[source.index("local function AIIGMH_routine()"):source.index("local function HVVD_routine()")]
+assert controller.index('AineRuntime.showIdentitySetup(menu.Parent)') < controller.index('if not AineRuntime.isMM2 then return end') < controller.index('local function makeQuickButton')
+print("PASS: identity setup and close control remain available; MM2 module and all quick actions are guarded before initialization.")

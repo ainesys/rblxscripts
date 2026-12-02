@@ -17,3 +17,6 @@ secrets*.json
 # Personal reference images
 /mm2/AineHub-MM2-guide*.png
 /mm2/AineHub-MM2-commands*.png
+
+# Device-local protected account configuration
+YARHM-protected-user.txt

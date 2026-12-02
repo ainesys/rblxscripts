@@ -36,200 +36,138 @@ function AineRuntime.retirePreviousUI()
 end
 AineRuntime.retirePreviousUI()
 
--- scrypt (RFC 7914): SHA-256/HMAC, Salsa20/8, BlockMix, ROMix.
--- Only the final memory-hard verifier is stored; no fast identity check exists.
+-- Identity is configured on this device and is never embedded in the shared script.
+AineRuntime.isMM2 = game.GameId == 66654135
 do
-	local band, bxor, bnot = bit32.band, bit32.bxor, bit32.bnot
-	local rshift, rrotate, lrotate = bit32.rshift, bit32.rrotate, bit32.lrotate
-	local MOD = 4294967296
-	local K = {
-		0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-		0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-		0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-		0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-		0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-		0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-		0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-		0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
-	}
-	local function be32(value)
-		return string.char(band(rshift(value,24),255),band(rshift(value,16),255),band(rshift(value,8),255),band(value,255))
-	end
-	local function sha256(message)
-		local length = #message
-		message = message .. string.char(128) .. string.rep(string.char(0), (55-length)%64)
-			.. be32(math.floor(length/536870912)) .. be32((length*8)%MOD)
-		local h = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
-		local w = {}
-		for offset = 1, #message, 64 do
-			for i=0,15 do
-				local a,b,c,d = message:byte(offset+i*4, offset+i*4+3)
-				w[i] = ((a*256+b)*256+c)*256+d
-			end
-			for i=16,63 do
-				local x,y = w[i-15],w[i-2]
-				w[i] = (w[i-16]+bxor(rrotate(x,7),rrotate(x,18),rshift(x,3))+w[i-7]
-					+bxor(rrotate(y,17),rrotate(y,19),rshift(y,10)))%MOD
-			end
-			local a,b,c,d,e,f,g,j = table.unpack(h)
-			for i=0,63 do
-				local t1 = (j+bxor(rrotate(e,6),rrotate(e,11),rrotate(e,25))
-					+bxor(band(e,f),band(bnot(e),g))+K[i+1]+w[i])%MOD
-				local t2 = (bxor(rrotate(a,2),rrotate(a,13),rrotate(a,22))+bxor(band(a,b),band(a,c),band(b,c)))%MOD
-				j,g,f,e,d,c,b,a = g,f,e,(d+t1)%MOD,c,b,a,(t1+t2)%MOD
-			end
-			local values={a,b,c,d,e,f,g,j}
-			for i=1,8 do h[i]=(h[i]+values[i])%MOD end
-		end
-		local out={}
-		for i=1,8 do out[i]=be32(h[i]) end
-		return table.concat(out)
-	end
-	local function hmac(key, message)
-		if #key>64 then key=sha256(key) end
-		key=key..string.rep(string.char(0),64-#key)
-		local inner,outer={},{}
-		for i=1,64 do inner[i]=string.char(bxor(key:byte(i),54));outer[i]=string.char(bxor(key:byte(i),92)) end
-		return sha256(table.concat(outer)..sha256(table.concat(inner)..message))
-	end
-	-- Both PBKDF2 invocations in scrypt use exactly one iteration.
-	local function pbkdf(key, salt, length)
-		local out={}
-		for i=1,math.ceil(length/32) do out[i]=hmac(key,salt..be32(i)) end
-		return table.concat(out):sub(1,length)
-	end
-	local function salsa(x, original)
-		for i=1,16 do original[i]=x[i] end
-		for _=1,4 do
-			x[5]=bxor(x[5],lrotate((x[1]+x[13])%MOD,7));x[9]=bxor(x[9],lrotate((x[5]+x[1])%MOD,9))
-			x[13]=bxor(x[13],lrotate((x[9]+x[5])%MOD,13));x[1]=bxor(x[1],lrotate((x[13]+x[9])%MOD,18))
-			x[10]=bxor(x[10],lrotate((x[6]+x[2])%MOD,7));x[14]=bxor(x[14],lrotate((x[10]+x[6])%MOD,9))
-			x[2]=bxor(x[2],lrotate((x[14]+x[10])%MOD,13));x[6]=bxor(x[6],lrotate((x[2]+x[14])%MOD,18))
-			x[15]=bxor(x[15],lrotate((x[11]+x[7])%MOD,7));x[3]=bxor(x[3],lrotate((x[15]+x[11])%MOD,9))
-			x[7]=bxor(x[7],lrotate((x[3]+x[15])%MOD,13));x[11]=bxor(x[11],lrotate((x[7]+x[3])%MOD,18))
-			x[4]=bxor(x[4],lrotate((x[16]+x[12])%MOD,7));x[8]=bxor(x[8],lrotate((x[4]+x[16])%MOD,9))
-			x[12]=bxor(x[12],lrotate((x[8]+x[4])%MOD,13));x[16]=bxor(x[16],lrotate((x[12]+x[8])%MOD,18))
-			x[2]=bxor(x[2],lrotate((x[1]+x[4])%MOD,7));x[3]=bxor(x[3],lrotate((x[2]+x[1])%MOD,9))
-			x[4]=bxor(x[4],lrotate((x[3]+x[2])%MOD,13));x[1]=bxor(x[1],lrotate((x[4]+x[3])%MOD,18))
-			x[7]=bxor(x[7],lrotate((x[6]+x[5])%MOD,7));x[8]=bxor(x[8],lrotate((x[7]+x[6])%MOD,9))
-			x[5]=bxor(x[5],lrotate((x[8]+x[7])%MOD,13));x[6]=bxor(x[6],lrotate((x[5]+x[8])%MOD,18))
-			x[12]=bxor(x[12],lrotate((x[11]+x[10])%MOD,7));x[9]=bxor(x[9],lrotate((x[12]+x[11])%MOD,9))
-			x[10]=bxor(x[10],lrotate((x[9]+x[12])%MOD,13));x[11]=bxor(x[11],lrotate((x[10]+x[9])%MOD,18))
-			x[13]=bxor(x[13],lrotate((x[16]+x[15])%MOD,7));x[14]=bxor(x[14],lrotate((x[13]+x[16])%MOD,9))
-			x[15]=bxor(x[15],lrotate((x[14]+x[13])%MOD,13));x[16]=bxor(x[16],lrotate((x[15]+x[14])%MOD,18))
-		end
-		for i=1,16 do x[i]=(x[i]+original[i])%MOD end
-	end
-	function AineRuntime.scrypt(password, salt, n, r, p, length, checkpoint)
-		assert(n>=2 and n<=1048576 and n==math.floor(n) and band(n,n-1)==0, "Invalid scrypt N")
-		assert(r>=1 and r<=32 and r==math.floor(r) and p>=1 and p<=16 and p==math.floor(p), "Invalid scrypt r/p")
-		assert(length>=1 and length<=64 and length==math.floor(length), "Invalid scrypt output length")
-		assert(buffer and buffer.create, "This runtime needs Luau buffer support for identity verification.")
-		local words, bytes = 32*r, 128*r
-		local memory=buffer.create(n*bytes)
-		local b=buffer.fromstring(pbkdf(password,salt,p*bytes))
-		local x,y,block,original={},{},{},{}
-		local function mix()
-			for k=1,16 do block[k]=x[words-16+k] end
-			for i=0,2*r-1 do
-				for k=1,16 do block[k]=bxor(block[k],x[i*16+k]) end
-				salsa(block,original)
-				local destination=(math.floor(i/2)+(i%2)*r)*16
-				for k=1,16 do y[destination+k]=block[k] end
-			end
-			x,y=y,x
-		end
-		for lane=0,p-1 do
-			for k=1,words do x[k]=buffer.readu32(b,lane*bytes+(k-1)*4) end
-			for i=0,n-1 do
-				for k=1,words do buffer.writeu32(memory,i*bytes+(k-1)*4,x[k]) end
-				mix()
-				if checkpoint then checkpoint() end
-			end
-			for _=1,n do
-				local index=band(x[words-15],n-1)
-				for k=1,words do x[k]=bxor(x[k],buffer.readu32(memory,index*bytes+(k-1)*4)) end
-				mix()
-				if checkpoint then checkpoint() end
-			end
-			for k=1,words do buffer.writeu32(b,lane*bytes+(k-1)*4,x[k]) end
-		end
-		local result=pbkdf(password,buffer.tostring(b),length)
-		buffer.fill(memory,0,0);buffer.fill(b,0,0)
-		return result
-	end
-end
-do
-	local salt = string.char(92,232,97,222,246,125,222,82,134,25,230,71,67,109,100,122)
-	local verifier = string.char(197,75,196,37,56,107,146,85,124,16,2,152,110,44,90,242,233,10,145,77,102,209,119,169,208,48,156,130,205,39,19,235)
-	local matches, queued = {}, setmetatable({}, {__mode = "k"})
-	local queue, running, matchedPlayer = {}, false, nil
-	local status = {state = "waiting", checked = 0, memoryMiB = 16}
+	local players = game:GetService("Players")
+	local filePath = "YARHM-protected-user.txt"
+	local readLocal, writeLocal, existsLocal = readfile, writefile, isfile
+	local protectedId, matchedPlayer
+	local sessionWhitelist = {}
+	local status = {state = "unconfigured"}
 	AineRuntime.identityStatus = status
-	function AineRuntime.protectedPlayer() return matchedPlayer end
+	local function validId(value)
+		local id = tonumber(value)
+		return id and id > 0 and id < 9007199254740992 and id == math.floor(id) and id or nil
+	end
+	if type(readLocal) == "function" then
+		local ok, value = pcall(function()
+			if type(existsLocal) == "function" and not existsLocal(filePath) then return nil end
+			return readLocal(filePath)
+		end)
+		if ok then protectedId = validId(value) end
+	end
+	if protectedId then status.state = "ready" end
+	function AineRuntime.protectedPlayer()
+		if not protectedId then return nil end
+		matchedPlayer = players:GetPlayerByUserId(protectedId)
+		return matchedPlayer
+	end
 	function AineRuntime.clearProtectedPlayer(player)
 		if matchedPlayer == player then matchedPlayer = nil end
 	end
-	local function cacheKey(player) return player.Name:lower() .. ":" .. tostring(player.UserId) end
-	local function drain()
-		if running or status.state=="error" or not AineRuntime.spawn or AineRuntime.closed then return end
-		running = true
-		AineRuntime.spawn(function()
-			while #queue>0 and not AineRuntime.closed do
-				local player=table.remove(queue,1)
-				local key=cacheKey(player)
-				if matches[key]==nil and player.Parent==game:GetService("Players") then
-					status.state="checking"
-					local started,lastYield=os.clock(),os.clock()
-					local function checkpoint()
-						if AineRuntime.closed then error("Identity check cancelled.",0) end
-						if os.clock()-lastYield>=0.004 then NativeTask.wait();lastYield=os.clock() end
-					end
-					local ok,result=pcall(AineRuntime.scrypt,key,salt,16384,8,1,32,checkpoint)
-					if ok and not AineRuntime.closed then
-						local difference=0
-						for i=1,32 do difference=bit32.bor(difference,bit32.bxor(result:byte(i),verifier:byte(i))) end
-						matches[key]=difference==0
-						status.checked=status.checked+1
-						status.lastSeconds=os.clock()-started
-					elseif not AineRuntime.closed then
-						status.state="error"
-						warn("Identity verification unavailable; unchecked players remain protected: " .. tostring(result))
-						queued[player]=nil
-						running=false
-						return
-					end
-				end
-				queued[player]=nil
-				if matches[key] and player.Parent==game:GetService("Players") then matchedPlayer=player end
-			end
-			running=false
-			if not AineRuntime.closed then status.state="ready" end
-		end)
-	end
-	function AineRuntime.isProtectedPlayer(player)
-		if not player then return false end
-		local key=cacheKey(player)
-		local cached=matches[key]
-		if cached~=nil then
-			if cached and player.Parent==game:GetService("Players") then matchedPlayer=player end
-			return cached
-		end
-		if not queued[player] then queued[player]=true;queue[#queue+1]=player end
-		-- Pending/error checks protect against attacks but never grant command authority.
-		drain()
-		return true
-	end
-	AineRuntime.startIdentityChecks = drain
-end
-do
-	local sessionWhitelist = {}
-	local encryptedMatch = AineRuntime.isProtectedPlayer
 	function AineRuntime.whitelistPlayer(player)
 		if player then sessionWhitelist[player.UserId] = true end
 	end
 	function AineRuntime.isProtectedPlayer(player)
-		return player ~= nil and (sessionWhitelist[player.UserId] == true or encryptedMatch(player))
+		if not player then return false end
+		return not protectedId or player.UserId == protectedId or sessionWhitelist[player.UserId] == true
+	end
+	function AineRuntime.saveProtectedIdentity(value)
+		if type(writeLocal) ~= "function" or type(readLocal) ~= "function" then
+			return false, "This runtime needs readfile/writefile support to remember the account."
+		end
+		value = tostring(value or ""):match("^%s*(.-)%s*$"):gsub("^@", "")
+		if value == "" then return false, "Enter an exact username or numeric UserId." end
+		local id = validId(value)
+		if not id then
+			if value:match("^%d+$") then return false, "Enter a valid positive UserId." end
+			local ok, result = pcall(function() return players:GetUserIdFromNameAsync(value) end)
+			if not ok then return false, "Username lookup failed. Check the spelling or enter a UserId." end
+			id = validId(result)
+		end
+		if not id then return false, "Enter a valid account." end
+		if AineRuntime.closed then return false, "Script closed." end
+		local ok = pcall(function()
+			writeLocal(filePath, string.format("%.0f", id))
+			assert(validId(readLocal(filePath)) == id, "Saved identity could not be read back")
+		end)
+		if not ok then return false, "Could not save the local file. Check file access and retry." end
+		protectedId, matchedPlayer = id, nil
+		status.state = "ready"
+		return true
+	end
+	function AineRuntime.showIdentitySetup(parent)
+		if protectedId then return end
+		local panel = Instance.new("Frame")
+		panel.Name = "IdentitySetup"
+		panel.AnchorPoint = Vector2.new(0.5, 0.5)
+		panel.Position = UDim2.fromScale(0.5, 0.5)
+		panel.Size = UDim2.new(0.9, 0, 0, 230)
+		panel.BackgroundColor3 = Color3.fromRGB(25, 28, 38)
+		panel.ZIndex = 10000
+		panel.Active = true
+		panel.Parent = parent
+		Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+		local limit = Instance.new("UISizeConstraint", panel)
+		limit.MaxSize = Vector2.new(380, 230)
+		local function label(text, y, height)
+			local item = Instance.new("TextLabel")
+			item.BackgroundTransparency = 1
+			item.Position = UDim2.new(0, 16, 0, y)
+			item.Size = UDim2.new(1, -32, 0, height)
+			item.Font = Enum.Font.Gotham
+			item.TextSize = 14
+			item.TextWrapped = true
+			item.TextColor3 = Color3.new(1, 1, 1)
+			item.Text = text
+			item.ZIndex = panel.ZIndex + 1
+			item.Parent = panel
+			return item
+		end
+		label("Protected account: username or UserId", 12, 30)
+		local feedback = label("Saved on this device for future launches.", 102, 62)
+		local input = Instance.new("TextBox")
+		input.Name = "Account"
+		input.Position = UDim2.new(0, 16, 0, 48)
+		input.Size = UDim2.new(1, -32, 0, 44)
+		input.Font = Enum.Font.Gotham
+		input.TextSize = 16
+		input.TextColor3 = Color3.new(1, 1, 1)
+		input.BackgroundColor3 = Color3.fromRGB(43, 48, 65)
+		input.PlaceholderText = "Exact username or UserId"
+		input.Text = ""
+		input.ClearTextOnFocus = false
+		input.ZIndex = panel.ZIndex + 1
+		input.Parent = panel
+		local save = Instance.new("TextButton")
+		save.Position = UDim2.new(0, 16, 1, -60)
+		save.Size = UDim2.new(1, -32, 0, 44)
+		save.Font = Enum.Font.GothamBold
+		save.TextSize = 16
+		save.TextColor3 = Color3.new(1, 1, 1)
+		save.BackgroundColor3 = Color3.fromRGB(50, 80, 165)
+		save.Text = "Save account"
+		save.ZIndex = panel.ZIndex + 1
+		save.Parent = panel
+		AineRuntime.onClose(function() panel:Destroy() end)
+		local busy = false
+		local function submit()
+			if busy then return end
+			busy = true
+			save.Text = "Saving..."
+			feedback.Text = "Checking and saving the account..."
+			local ok, message = AineRuntime.saveProtectedIdentity(input.Text)
+			if AineRuntime.closed then return end
+			if ok then panel:Destroy(); return end
+			feedback.Text = message
+			save.Text = "Save account"
+			busy = false
+		end
+		AineRuntime.connect(save.Activated, submit)
+		AineRuntime.connect(input.FocusLost, function(enterPressed)
+			if enterPressed then submit() end
+		end)
 	end
 end
 function AineRuntime.remember(object, property)
@@ -526,7 +464,6 @@ for _, method in ipairs({"spawn", "defer", "delay"}) do
 	end
 end
 AineRuntime.spawn = task.spawn
-AineRuntime.startIdentityChecks()
 local coroutine = setmetatable({}, {__index = NativeCoroutine})
 function coroutine.create(callback)
 	local thread = NativeCoroutine.create(function(...) return AineRuntime.run(callback, ...) end)
@@ -5569,6 +5506,7 @@ local function BPADER_routine() -- Routine: StarterGui.YARHM.Init
 	--getgenv().ThemeManager:init(script.Parent)
 end
 local function XEEC_routine() -- Routine: StarterGui.YARHM.Murder Mystery 2
+	if not AineRuntime.isMM2 then return end
     local script = Instance.new("LocalScript")
     script.Name = "Murder Mystery 2"
     script.Parent = Converted["_YARHM"]
@@ -5584,7 +5522,7 @@ local function XEEC_routine() -- Routine: StarterGui.YARHM.Murder Mystery 2
     -- Â© Aetherion 2026
 
 	local module = {}
-	module["gameId"] = 0 -- 66654135 -- Restrict module to a certain game ID only. 0 allows all games.
+	module["gameId"] = 66654135
 	
 	local fu = require(getgenv().YARHM.FUNCTIONS)
 	local espindc = require(script.Parent.ESPIndicator)
@@ -8232,6 +8170,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	local expandedPosition = UDim2.fromScale(0.5, 0.05)
 	local minimizedPosition = UDim2.fromScale(0.5, 0.1)
 	local menuTween
+	local fullCloseButton
 	local dragInput, dragStart, dragOrigin
 	local dragMoved = false
 	local suppressTapUntil = 0
@@ -8255,6 +8194,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		if menuTween then menuTween:Cancel() end
 		if minimized and not OpenerDraggable then expandedPosition = clampMenuPosition(menu.Position, false) end
 		OpenerDraggable = minimized
+		if fullCloseButton then fullCloseButton.Visible = not minimized end
 		closeArea.Visible = not minimized
 		menu.List.Visible = not minimized
 		menu.CanvasGroup.Visible = minimized
@@ -8328,6 +8268,33 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	if readyEvent then
 		AineRuntime.connect(readyEvent.Event, function() setMenuMinimized(OpenerDraggable, true) end)
 	end
+
+	fullCloseButton = Instance.new("TextButton")
+	fullCloseButton.Name = "FullCloseButton"
+	fullCloseButton.Visible = not OpenerDraggable
+	fullCloseButton.Text = "CLOSE SCRIPT"
+	fullCloseButton.Font = Enum.Font.GothamBold
+	fullCloseButton.TextSize = 12
+	fullCloseButton.TextColor3 = Color3.new(1, 1, 1)
+	fullCloseButton.BackgroundColor3 = Color3.fromRGB(165, 25, 35)
+	fullCloseButton.BorderSizePixel = 0
+	fullCloseButton.AnchorPoint = Vector2.new(1, 0)
+	fullCloseButton.Position = UDim2.new(1, -12, 0, 10)
+	fullCloseButton.Size = UDim2.fromOffset(112, 28)
+	fullCloseButton.ZIndex = 1000000000
+	fullCloseButton.Parent = menu
+	Instance.new("UICorner", fullCloseButton).CornerRadius = UDim.new(0, 8)
+	AineRuntime.connect(fullCloseButton.Activated, function() AineRuntime.close() end)
+
+	AineRuntime.showIdentitySetup(menu.Parent)
+	AineRuntime.connect(UserInputService.InputBegan, function(inp, proc)
+		if proc then return end
+
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt) and inp.KeyCode == Enum.KeyCode.Y then
+			openMenu()
+		end
+	end)
+	if not AineRuntime.isMM2 then return end
 
 	-- ===== CUSTOM: Quick Action Buttons (Grab Gun, Fling Murd, Kill All, Noclip Switch, Shoot Murd) =====
 	local ts2 = game:GetService("TweenService")
@@ -10142,21 +10109,6 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		if session and session.character.Parent and session.humanoid.Health > 0
 			and game.Players.LocalPlayer.Character == session.character then session.character:PivotTo(session.origin) end
 	end)
-	local fullCloseButton = Instance.new("TextButton")
-	fullCloseButton.Name = "FullCloseButton"
-	fullCloseButton.Text = "CLOSE SCRIPT"
-	fullCloseButton.Font = Enum.Font.GothamBold
-	fullCloseButton.TextSize = 12
-	fullCloseButton.TextColor3 = Color3.new(1, 1, 1)
-	fullCloseButton.BackgroundColor3 = Color3.fromRGB(165, 25, 35)
-	fullCloseButton.BorderSizePixel = 0
-	fullCloseButton.AnchorPoint = Vector2.new(1, 0)
-	fullCloseButton.Position = UDim2.new(1, -12, 0, 10)
-	fullCloseButton.Size = UDim2.fromOffset(112, 28)
-	fullCloseButton.ZIndex = 1000000000
-	fullCloseButton.Parent = menu
-	Instance.new("UICorner", fullCloseButton).CornerRadius = UDim.new(0, 8)
-	AineRuntime.connect(fullCloseButton.Activated, function() AineRuntime.close() end)
 
 	-- Sync visibility smoothly with minimized state
 	local _quickBtnsVisible = false
@@ -10201,13 +10153,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 
 	AineRuntime.connect(rs2.Heartbeat, updateQuickBtnsVisibility)
 	-- ===== END CUSTOM =====
-	AineRuntime.connect(UserInputService.InputBegan, function(inp, proc)
-		if proc then return end
-	
-		if UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt) and inp.KeyCode == Enum.KeyCode.Y then
-			openMenu()
-		end
-	end)
+
 	
 
 end

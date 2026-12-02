@@ -96,13 +96,18 @@ for i,text in ipairs({'wl abc','f -inno','farm','farm -k','lobby','hide','hide g
 end
 assert(#seen==7 and seen[1][1]=='wl' and seen[7][2]=='gun')
 """)
-a=s.index('do\n\tlocal sessionWhitelist');b=s.index('function AineRuntime.remember',a)
+a=s.index('AineRuntime.isMM2 =');b=s.index('function AineRuntime.remember',a)
 whitelist=s[a:b];ast.parse(whitelist)
-r=LuaRuntime();r.execute("AineRuntime={isProtectedPlayer=function(p) return p.owner==true end}")
+r=LuaRuntime();r.execute("""
+AineRuntime={}
+game={GameId=66654135,GetService=function() return {} end}
+readfile=function() return '99' end
+""")
 r.execute(whitelist)
-r.execute("extra={UserId=44};AineRuntime.whitelistPlayer(extra);assert(AineRuntime.isProtectedPlayer(extra));assert(AineRuntime.isProtectedPlayer({UserId=99,owner=true}))")
-r.execute("AineRuntime={isProtectedPlayer=function(p) return p.owner==true end}")
+r.execute("extra={UserId=44};AineRuntime.whitelistPlayer(extra);assert(AineRuntime.isProtectedPlayer(extra));assert(AineRuntime.isProtectedPlayer({UserId=99}))")
+r.execute("AineRuntime={}")
 r.execute(whitelist);r.execute("assert(not AineRuntime.isProtectedPlayer(extra))")
+
 a=s.index('\t\tlocal function hideWithGun()');b=s.index('\t\tAineRuntime.attachPrivateCommands({',a)
 hide=s[a:b];ast.parse(hide)
 r=LuaRuntime();r.execute("""
