@@ -485,6 +485,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
+			or ((command == "k" or command == "shoot") and arg ~= "")
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
 			or command == "peek" or command == "spectate"
 			or (command == "unspectate" and arg == "")
@@ -9091,7 +9092,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	-- Handlers
 	local lastShoot = 0
 	local teleportShotBusy = false
-	local function onShootClick(teleportShot)
+	local function onShootClick(teleportShot, selectedTarget)
 		if teleportShotBusy or tick() - lastShoot < 0.25 then return end
 		lastShoot = tick()
 		releaseFarm(true)
@@ -9141,7 +9142,13 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			return
 		end
 
-		local murderer = findMurderer2()
+		local murderer = selectedTarget or findMurderer2()
+		if selectedTarget then
+			local targetHumanoid = selectedTarget.Character and selectedTarget.Character:FindFirstChildOfClass("Humanoid")
+			if selectedTarget == lp or selectedTarget.Parent ~= game.Players or AineRuntime.isProtectedPlayer(selectedTarget)
+				or not targetHumanoid or targetHumanoid.Health <= 0
+				or not selectedTarget.Character:FindFirstChild("HumanoidRootPart") then notify("Selected target is unavailable or protected."); return end
+		end
 		if not murderer then
 			notify("No murderer to shoot.")
 			return
@@ -9160,7 +9167,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			end
 		end
 
-		local murdHRP = murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
+		local targetCharacter = murderer.Character
+		local murdHRP = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
 		if not murdHRP then
 			notify("Can't find murderer's HumanoidRootPart.")
 			return
@@ -9192,7 +9200,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			teleportShotBusy = true
 			local offset = Vector3.new(0, 5, 9.47) -- Approximately three meters in Roblox studs.
 			local function follow()
-				if lp.Character ~= char or not root.Parent or not murdHRP.Parent then
+				if lp.Character ~= char or not root.Parent or not murdHRP.Parent
+					or (selectedTarget and (murderer.Parent ~= game.Players or murderer.Character ~= targetCharacter)) then
 					stopHover()
 					return
 				end
@@ -9209,7 +9218,9 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			hoverConnection = AineRuntime.connect(rs2.Heartbeat, follow)
 			task.delay(0.75, stopHover)
 			task.wait(0.12)
-			if cleanedUp or lp.Character ~= char or not root.Parent or not murdHRP.Parent then stopHover(); return end
+			if cleanedUp or lp.Character ~= char or not root.Parent or not murdHRP.Parent
+				or (selectedTarget and (murderer.Parent ~= game.Players or murderer.Character ~= targetCharacter
+					or AineRuntime.isProtectedPlayer(murderer))) then stopHover(); return end
 		end
 
 		local shootOff = (getgenv and getgenv().YARHM_shootOffset) or 2.8
@@ -9444,13 +9455,19 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	end)
 
 	local lastKillAll = 0
-	local function onKillAllClick()
+	local function runKnifeKill(selectedTarget)
 		if tick() - lastKillAll < 0.5 then return end
 		lastKillAll = tick()
 		local notify = getNotify()
 		local lp = game:GetService("Players").LocalPlayer
 		local char = lp and lp.Character
 		if not char then return end
+		if selectedTarget then
+			local targetHumanoid = selectedTarget.Character and selectedTarget.Character:FindFirstChildOfClass("Humanoid")
+			if selectedTarget == lp or selectedTarget.Parent ~= game.Players or AineRuntime.isProtectedPlayer(selectedTarget)
+				or not targetHumanoid or targetHumanoid.Health <= 0
+				or not selectedTarget.Character:FindFirstChild("HumanoidRootPart") then notify("Selected target is unavailable or protected."); return end
+		end
 
 		local findMurd = (getgenv and getgenv().YARHM_findMurderer)
 		local murd = findMurd and findMurd()
@@ -9481,7 +9498,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		local root = char:FindFirstChild("HumanoidRootPart")
 		if not root then return end
 
-		for _, player in ipairs(game:GetService("Players"):GetPlayers()) do
+		for _, player in ipairs(selectedTarget and {selectedTarget} or game:GetService("Players"):GetPlayers()) do
 			if player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player ~= lp and not AineRuntime.isProtectedPlayer(player) then
 				pcall(function()
 					AineRuntime.remember(player.Character.HumanoidRootPart, "Anchored")
@@ -9495,7 +9512,11 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		if knife and knife:FindFirstChild("Stab") then
 			knife.Stab:FireServer("Slash")
 		end
-		notify("Kill all executed!")
+		notify(selectedTarget and ("Knife attack sent for @" .. selectedTarget.Name) or "Kill all executed!")
+	end
+
+	local function onKillAllClick()
+		runKnifeKill()
 	end
 
 	local autoHunt = false
@@ -10066,6 +10087,11 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			end
 			return murderer
 		end
+		local function resolveAttackTarget(arg)
+			local target = resolveCommandTarget(arg)
+			if not target then error("No matching attack target.") end
+			return target
+		end
 		local function commandFling(target)
 			if not target or target == game.Players.LocalPlayer or AineRuntime.isProtectedPlayer(target) then return end
 			if flingBusy or autoGrabBusy or farmCombat.busy or teleportShotBusy then error("Another action is busy; retry the command.") end
@@ -10198,6 +10224,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			lobby = function() teleportToSpawns(true) end,
 			hide = function(arg) if arg == "gun" then hideWithGun() else teleportToSpawns(true) end end,
 			ka = function() onKillAllClick() end,
+			k = function(arg) runKnifeKill(resolveAttackTarget(arg)) end,
+			shoot = function(arg) onShootClick(true, resolveAttackTarget(arg)) end,
 			gun = function(arg) if arg == "-k" then passAfterPickup() else passGun.run(false) end end,
 			fling = function(arg) commandFling(resolveCommandTarget(arg)) end,
 			pass = function(arg) passGun.run(false, resolveCommandTarget(arg, true)) end,
