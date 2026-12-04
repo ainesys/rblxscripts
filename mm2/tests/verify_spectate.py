@@ -120,8 +120,8 @@ assert(view.target==target and jobs[#jobs][1]==2)
 local count=#jobs
 heartbeat:fire();roundStart:fire();heartbeat:fire();assert(#jobs==count)
 jobs[#jobs][2]();assert(view.target==nil and workspace.CurrentCamera.CameraSubject==localHum)
-roundStart:fire();view.stop();heartbeat:fire();assert(view.target==nil)
-roundStart:fire();roundEnd:fire();heartbeat:fire();assert(view.target==nil)
+roundEnd:fire();roundStart:fire();view.stop();heartbeat:fire();assert(view.target==nil)
+roundEnd:fire();roundStart:fire();roundEnd:fire();heartbeat:fire();assert(view.target==nil)
 ready=false;roundStart:fire();view.start(target);ready=true;heartbeat:fire()
 assert(jobs[#jobs][1]==2)
 roundEnd:fire();assert(view.target==target)
@@ -129,7 +129,7 @@ view.stop();roundStart:fire();heartbeat:fire();assert(view.target==target)
 roundEnd:fire();assert(view.target==nil)
 ready=false;roundStart:fire();clock=20;heartbeat:fire()
 ready=true;heartbeat:fire();assert(view.target==nil)
-ready=false;roundStart:fire();AineRuntime.closed=true;ready=true;heartbeat:fire();assert(view.target==nil)
+roundEnd:fire();ready=false;roundStart:fire();AineRuntime.closed=true;ready=true;heartbeat:fire();assert(view.target==nil)
 AineRuntime.closed=false
 """)
 print("PASS: round-start waits for ready murderer, peeks once for two seconds, preserves manual viewing, supports cancellation, and clears pending/automatic views on round end or timeout/close.")
@@ -187,3 +187,31 @@ assert(resolvePeekTarget('-m')=='-m' and resolvePeekTarget('-s')=='-s' and resol
 gunHolder=nil;assert(resolvePeekTarget('')==nil)
 """)
 print("PASS: bare peek targets murderer normally, current sheriff/hero when local player is murderer, and preserves explicit role/name targets without falling back to self when no gun holder exists.")
+
+lua.execute("""
+local roles=signal();local roundStart=signal();local roundEnd=signal()
+local events={PlayerDataChanged=roles,RoundStart=roundStart,RoundEndFade=roundEnd}
+local gameplay={FindFirstChild=function(_,name)
+ if events[name] then return {IsA=function() return true end,OnClientEvent=events[name]} end
+end}
+function players:FindFirstChild(name) if name=='EarlyMurderer' then return target end end
+target.Character=character(targetHum)
+local view=AineRuntime.createSpectator()
+AineRuntime.attachRoundPeek(view,gameplay,function() return nil end)
+local count=#jobs
+roles:fire({EarlyMurderer={Role='Murderer'}})
+assert(view.target==target and #jobs==count+1 and jobs[#jobs][1]==2)
+jobs[#jobs][2]();assert(view.target==nil)
+roundStart:fire();roles:fire({EarlyMurderer={Role='Murderer'}})
+assert(view.target==nil and #jobs==count+1)
+roundEnd:fire();roundStart:fire();assert(view.target==nil)
+roles:fire({EarlyMurderer={Role='Murderer'}})
+assert(view.target==target and #jobs==count+2)
+view.stop();roundEnd:fire();roundStart:fire();view.stop()
+roles:fire({EarlyMurderer={Role='Murderer'}});assert(view.target==nil)
+roundEnd:fire()
+roles:fire({EarlyMurderer={Role='Murderer',Dead=true}})
+roles:fire({EarlyMurderer={Role='Innocent'}})
+roles:fire('invalid');assert(view.target==nil)
+""")
+print("PASS: role data triggers immediate two-second peek before RoundStart and without any weapon; late data wakes a pending peek immediately; repeated role/start events do not double-peek; cancellation and dead/invalid role payloads are respected.")

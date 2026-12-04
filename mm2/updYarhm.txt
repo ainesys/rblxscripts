@@ -398,8 +398,8 @@ end
 function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
 	if not gameplay then return end
 	local startEvent = gameplay:FindFirstChild("RoundStart")
-	if not startEvent or not startEvent:IsA("RemoteEvent") then return end
-	local pending, autoGeneration
+	local pending, autoGeneration, roleTarget
+	local claimed = false
 	local function tryPeek()
 		if not pending then return end
 		local now = os.clock()
@@ -408,21 +408,42 @@ function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
 		end
 		if now < pending.nextCheck then return end
 		pending.nextCheck = now + 0.1
-		local ok, target = pcall(findMurderer)
+		local ok, target = pcall(function() return roleTarget or findMurderer() end)
 		if not ok or not target then return end
 		local started = pcall(spectator.start, target, 2)
 		if started then pending = nil; autoGeneration = spectator.generation end
 	end
-	AineRuntime.connect(startEvent.OnClientEvent, function()
-		pending = nil
+	local function arm()
+		if claimed then return end
+		claimed = true
 		if spectator.target then return end
 		pending = {generation = spectator.generation, deadline = os.clock() + 15, nextCheck = 0}
 		tryPeek()
-	end)
+	end
+	if startEvent and startEvent:IsA("RemoteEvent") then
+		AineRuntime.connect(startEvent.OnClientEvent, arm)
+	end
+	local roleEvent = gameplay:FindFirstChild("PlayerDataChanged")
+	if roleEvent and roleEvent:IsA("RemoteEvent") then
+		AineRuntime.connect(roleEvent.OnClientEvent, function(data)
+			if type(data) ~= "table" then return end
+			for name, info in pairs(data) do
+				if type(info) == "table" and info.Role == "Murderer" and info.Dead ~= true and info.Killed ~= true then
+					local target = game:GetService("Players"):FindFirstChild(name)
+					if target then
+						roleTarget = target
+						arm()
+						if pending then pending.nextCheck = 0; tryPeek() end
+						return
+					end
+				end
+			end
+		end)
+	end
 	local endEvent = gameplay:FindFirstChild("RoundEndFade")
 	if endEvent and endEvent:IsA("RemoteEvent") then
 		AineRuntime.connect(endEvent.OnClientEvent, function()
-			pending = nil
+			pending, roleTarget, claimed = nil, nil, false
 			if autoGeneration and spectator.generation == autoGeneration then spectator.stop() end
 			autoGeneration = nil
 		end)
