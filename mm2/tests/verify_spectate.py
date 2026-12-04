@@ -121,14 +121,44 @@ heartbeat:fire();roundStart:fire();heartbeat:fire();assert(#jobs==count)
 jobs[#jobs][2]();assert(view.target==nil and workspace.CurrentCamera.CameraSubject==localHum)
 roundStart:fire();view.stop();heartbeat:fire();assert(view.target==nil)
 roundStart:fire();roundEnd:fire();heartbeat:fire();assert(view.target==nil)
-roundStart:fire();view.start(target);heartbeat:fire()
-assert(jobs[#jobs][1]==2 and #jobs==count)
+ready=false;roundStart:fire();view.start(target);ready=true;heartbeat:fire()
+assert(jobs[#jobs][1]==2)
 roundEnd:fire();assert(view.target==target)
 view.stop();roundStart:fire();heartbeat:fire();assert(view.target==target)
 roundEnd:fire();assert(view.target==nil)
 ready=false;roundStart:fire();clock=20;heartbeat:fire()
 ready=true;heartbeat:fire();assert(view.target==nil)
-roundStart:fire();AineRuntime.closed=true;heartbeat:fire();assert(view.target==nil)
+ready=false;roundStart:fire();AineRuntime.closed=true;ready=true;heartbeat:fire();assert(view.target==nil)
 AineRuntime.closed=false
 """)
 print("PASS: round-start waits for ready murderer, peeks once for two seconds, preserves manual viewing, supports cancellation, and clears pending/automatic views on round end or timeout/close.")
+
+start = source.index('\t\tAineRuntime.attachRoundPeek(spectator, gameplay, function()')
+end = source.index('\n\t\tend)', start)
+resolver = source[start:end] + '\nend)'
+lua.execute("""
+local used=false
+local function findRole(tool,exported)
+ assert(tool=='Knife' and exported=='YARHM_findMurderer');used=true
+ return target
+end
+local spectator={}
+local function assertResolver(view,gameplay,resolve)
+ assert(view==spectator and resolve()==target)
+end
+local original=AineRuntime.attachRoundPeek
+AineRuntime.attachRoundPeek=assertResolver
+""" + resolver + """
+assert(used)
+AineRuntime.attachRoundPeek=original
+local round=signal()
+local gameplay={FindFirstChild=function(_,name)
+ if name=='RoundStart' then return {IsA=function() return true end,OnClientEvent=round} end
+end}
+local view=AineRuntime.createSpectator()
+AineRuntime.attachRoundPeek(view,gameplay,function() return target end)
+round:fire()
+assert(view.target==target and jobs[#jobs][1]==2)
+view.stop()
+""")
+print("PASS: round-start role resolver does not require a knife; ready role data begins the peek inside the round-start callback without waiting for a heartbeat.")
