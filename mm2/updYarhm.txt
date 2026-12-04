@@ -395,6 +395,38 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
+	if not gameplay then return end
+	local startEvent = gameplay:FindFirstChild("RoundStart")
+	if not startEvent or not startEvent:IsA("RemoteEvent") then return end
+	local pending, autoGeneration
+	AineRuntime.connect(startEvent.OnClientEvent, function()
+		pending = nil
+		if spectator.target then return end
+		pending = {generation = spectator.generation, deadline = os.clock() + 15, nextCheck = 0}
+	end)
+	local endEvent = gameplay:FindFirstChild("RoundEndFade")
+	if endEvent and endEvent:IsA("RemoteEvent") then
+		AineRuntime.connect(endEvent.OnClientEvent, function()
+			pending = nil
+			if autoGeneration and spectator.generation == autoGeneration then spectator.stop() end
+			autoGeneration = nil
+		end)
+	end
+	AineRuntime.connect(game:GetService("RunService").Heartbeat, function()
+		if not pending then return end
+		local now = os.clock()
+		if AineRuntime.closed or spectator.generation ~= pending.generation or now > pending.deadline then
+			pending = nil; return
+		end
+		if now < pending.nextCheck then return end
+		pending.nextCheck = now + 0.1
+		local ok, target = pcall(findMurderer)
+		if not ok or not target then return end
+		local started = pcall(spectator.start, target, 2)
+		if started then pending = nil; autoGeneration = spectator.generation end
+	end)
+end
 function AineRuntime.attachPrivateCommands(handlers)
 	local control = {busy = false, seen = {}, admins = {}, denied = {}, history = {}, public = false, all = false}
 	local players = game:GetService("Players")
@@ -9985,6 +10017,14 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 
 	do
 		local spectator = AineRuntime.createSpectator()
+		AineRuntime.attachRoundPeek(spectator, gameplay, function()
+			local target = findRole("Knife", "YARHM_findMurderer")
+			local character = target and target.Character
+			local backpack = target and target:FindFirstChildOfClass("Backpack")
+			if (character and character:FindFirstChild("Knife")) or (backpack and backpack:FindFirstChild("Knife")) then
+				return target
+			end
+		end)
 		local function resolveCommandTarget(query, allowProtected)
 			if query == "-m" then return findRole("Knife", "YARHM_findMurderer") end
 			if query == "-s" then return findRole("Gun", "YARHM_findSheriff") end

@@ -100,3 +100,35 @@ assert(queries[5]=='-m' and queries[6]=='-s' and queries[7]=='player')
 assert(starts[1][2]==1.5 and starts[2][2]==nil)
 """)
 print("PASS: bare viewing commands default to murderer; murderer/sheriff flags and named targets are forwarded; peek duration remains 1.5 seconds.")
+
+lua.execute("""
+local clock=0;os.clock=function() return clock end
+local roundStart=signal();local roundEnd=signal()
+local events={RoundStart=roundStart,RoundEndFade=roundEnd}
+local gameplay={FindFirstChild=function(_,name)
+ if not events[name] then return end
+ return {IsA=function() return true end,OnClientEvent=events[name]}
+end}
+target.Character=character(targetHum)
+local view=AineRuntime.createSpectator()
+local ready=false
+AineRuntime.attachRoundPeek(view,gameplay,function() if ready then return target end end)
+roundStart:fire();heartbeat:fire();assert(view.target==nil)
+ready=true;clock=0.2;heartbeat:fire()
+assert(view.target==target and jobs[#jobs][1]==2)
+local count=#jobs
+heartbeat:fire();roundStart:fire();heartbeat:fire();assert(#jobs==count)
+jobs[#jobs][2]();assert(view.target==nil and workspace.CurrentCamera.CameraSubject==localHum)
+roundStart:fire();view.stop();heartbeat:fire();assert(view.target==nil)
+roundStart:fire();roundEnd:fire();heartbeat:fire();assert(view.target==nil)
+roundStart:fire();view.start(target);heartbeat:fire()
+assert(jobs[#jobs][1]==2 and #jobs==count)
+roundEnd:fire();assert(view.target==target)
+view.stop();roundStart:fire();heartbeat:fire();assert(view.target==target)
+roundEnd:fire();assert(view.target==nil)
+ready=false;roundStart:fire();clock=20;heartbeat:fire()
+ready=true;heartbeat:fire();assert(view.target==nil)
+roundStart:fire();AineRuntime.closed=true;heartbeat:fire();assert(view.target==nil)
+AineRuntime.closed=false
+""")
+print("PASS: round-start waits for ready murderer, peeks once for two seconds, preserves manual viewing, supports cancellation, and clears pending/automatic views on round end or timeout/close.")
