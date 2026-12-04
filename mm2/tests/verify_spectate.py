@@ -90,6 +90,7 @@ local queries={};local starts={}
 local function resolveCommandTarget(query,allowProtected)
  assert(allowProtected); queries[#queries+1]=query;return query
 end
+local function resolvePeekTarget(arg) return resolveCommandTarget(arg=='' and '-m' or arg,true) end
 local spectator={start=function(target,duration) starts[#starts+1]={target,duration} end,stop=function() end}
 local h={
 """ + handlers + """
@@ -162,3 +163,27 @@ assert(view.target==target and jobs[#jobs][1]==2)
 view.stop()
 """)
 print("PASS: round-start role resolver does not require a knife; ready role data begins the peek inside the round-start callback without waiting for a heartbeat.")
+
+start = source.index('\t\tlocal function resolvePeekTarget(arg)')
+end = source.index('\t\tlocal function commandFling(target)', start)
+helper = source[start:end]
+lua.execute("""
+game.Players=players
+local murderer={};local gunHolder={};local sheriff={};local hero={}
+local function findRole(tool)
+ if tool=='Knife' then return murderer end
+ return gunHolder
+end
+local function resolveCommandTarget(arg,allowProtected)
+ assert(allowProtected);return arg
+end
+""" + helper + """
+assert(resolvePeekTarget('')==murderer)
+murderer=players.LocalPlayer;gunHolder=sheriff
+assert(resolvePeekTarget('')==sheriff)
+gunHolder=hero
+assert(resolvePeekTarget('')==hero)
+assert(resolvePeekTarget('-m')=='-m' and resolvePeekTarget('-s')=='-s' and resolvePeekTarget('someone')=='someone')
+gunHolder=nil;assert(resolvePeekTarget('')==nil)
+""")
+print("PASS: bare peek targets murderer normally, current sheriff/hero when local player is murderer, and preserves explicit role/name targets without falling back to self when no gun holder exists.")

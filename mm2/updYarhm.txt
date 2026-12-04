@@ -10037,6 +10037,14 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			if #matches == 1 then return matches[1] end
 			error(#matches > 1 and "Multiple players match; use more of the username." or "No matching player.")
 		end
+		local function resolvePeekTarget(arg)
+			if arg ~= "" then return resolveCommandTarget(arg, true) end
+			local murderer = findRole("Knife", "YARHM_findMurderer")
+			if murderer == game.Players.LocalPlayer then
+				return findRole("Gun", "YARHM_findSheriff")
+			end
+			return murderer
+		end
 		local function commandFling(target)
 			if not target or target == game.Players.LocalPlayer or AineRuntime.isProtectedPlayer(target) then return end
 			if flingBusy or autoGrabBusy or farmCombat.busy or teleportShotBusy then error("Another action is busy; retry the command.") end
@@ -10173,7 +10181,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			fling = function(arg) commandFling(resolveCommandTarget(arg)) end,
 			pass = function(arg) passGun.run(false, resolveCommandTarget(arg, true)) end,
 			tp = teleportCommand,
-			peek = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true), 1.5) end,
+			peek = function(arg) spectator.start(resolvePeekTarget(arg), 1.5) end,
 			spectate = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true)) end,
 			unspectate = spectator.stop,
 			error = function(message) getNotify()("Private command: " .. message:gsub("^.-:%d+:%s*", "")) end,
