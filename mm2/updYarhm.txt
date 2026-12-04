@@ -431,7 +431,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
-			or ((command == "peek" or command == "spectate") and arg ~= "")
+			or command == "peek" or command == "spectate"
 			or (command == "unspectate" and arg == "")
 			or (command == "wl" and arg ~= "") or (command == "f" and arg == "-inno")
 			or (command == "farm" and (arg == "" or arg == "-k"))
@@ -10136,8 +10136,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			fling = function(arg) commandFling(resolveCommandTarget(arg)) end,
 			pass = function(arg) passGun.run(false, resolveCommandTarget(arg, true)) end,
 			tp = teleportCommand,
-			peek = function(arg) spectator.start(resolveCommandTarget(arg, true), 1.5) end,
-			spectate = function(arg) spectator.start(resolveCommandTarget(arg, true)) end,
+			peek = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true), 1.5) end,
+			spectate = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true)) end,
 			unspectate = spectator.stop,
 			error = function(message) getNotify()("Private command: " .. message:gsub("^.-:%d+:%s*", "")) end,
 		})

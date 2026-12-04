@@ -75,7 +75,28 @@ assert(calls[6][1]=='unspectate' and calls[7][1]=='unspectate' and calls[8][1]==
 assert(c.busy)
 assert(not c.receive(99,'spec bob','RBXWhisper:10_99','unauthorized'))
 assert(not c.receive(20,'spec bob','RBXGeneral','public'))
-assert(not c.receive(20,'peek','RBXWhisper:10_20','missing'))
+for i,text in ipairs({'peek','p','spectate','spec','s','peek -m','p -s','spectate -m','spec -s','s -s'}) do
+ assert(c.receive(20,text,'RBXWhisper:10_20','default-'..i))
+end
 assert(not c.receive(20,'uns bob','RBXWhisper:10_20','extra'))
 """)
 print("PASS: timed peek, persistent spectate, stale timer cancellation, target respawn/departure, camera replacement, local respawn, cleanup, invalid targets, all aliases, authorization and stop while another command is busy.")
+
+start = source.index('\t\t\tpeek = function(arg)')
+end = source.index('\t\t\terror = function(message)', start)
+handlers = source[start:end]
+lua.execute("""
+local queries={};local starts={}
+local function resolveCommandTarget(query,allowProtected)
+ assert(allowProtected); queries[#queries+1]=query;return query
+end
+local spectator={start=function(target,duration) starts[#starts+1]={target,duration} end,stop=function() end}
+local h={
+""" + handlers + """
+}
+h.peek('');h.spectate('');h.peek('-m');h.peek('-s');h.spectate('-m');h.spectate('-s');h.peek('player')
+assert(queries[1]=='-m' and queries[2]=='-m' and queries[3]=='-m' and queries[4]=='-s')
+assert(queries[5]=='-m' and queries[6]=='-s' and queries[7]=='player')
+assert(starts[1][2]==1.5 and starts[2][2]==nil)
+""")
+print("PASS: bare viewing commands default to murderer; murderer/sheriff flags and named targets are forwarded; peek duration remains 1.5 seconds.")
