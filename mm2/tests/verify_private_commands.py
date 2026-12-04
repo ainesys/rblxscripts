@@ -145,7 +145,7 @@ AineRuntime={connect=function(signal,fn) signal:Connect(fn) end,onClose=function
 """+code+"""
 local calls={}
 local handlers={}
-for _,key in ipairs({'tp','fling','pass','f'}) do handlers[key]=function(arg,channel) calls[#calls+1]={key,arg,channel} end end
+for _,key in ipairs({'tp','fling','pass','peek','f'}) do handlers[key]=function(arg,channel) calls[#calls+1]={key,arg,channel} end end
 local c=AineRuntime.attachPrivateCommands(handlers)
 assert(not c.receive(20,'..','RBXWhisper:10_20','zero'))
 for i,text in ipairs({'tp set','tp','tp someone','tp -s','tp -m','tp -d','f bob','pass alice','p alice','..','f -inno'}) do
@@ -154,7 +154,7 @@ end
 assert(calls[1][1]=='tp' and calls[1][2]=='set')
 assert(calls[2][2]=='' and calls[6][2]=='-d')
 assert(calls[7][1]=='fling' and calls[7][2]=='bob')
-assert(calls[8][1]=='pass' and calls[9][1]=='pass' and calls[10][1]=='pass')
+assert(calls[8][1]=='pass' and calls[9][1]=='peek' and calls[10][1]=='peek')
 assert(calls[10][2]=='alice' and calls[10][3]=='RBXWhisper:10_20' and calls[11][1]=='f')
 assert(c.receive(20,'fl bob','RBXWhisper:10_20','fl-name'))
 assert(calls[12][1]=='fling' and calls[12][2]=='bob')
@@ -169,7 +169,7 @@ assert(calls[16][1]=='f' and calls[16][2]=='-inno')
 
 assert(not c.receive(99,'..','RBXWhisper:10_20','bad'))
 """)
-print('PASS: repeat requires prior authorized command; saved/player/role/reply teleport forms dispatch; f and p aliases preserve arguments and whisper channel; f -inno retained.')
+print('PASS: repeat requires prior authorized command; saved/player/role/reply teleport forms dispatch; fling and peek aliases preserve arguments and whisper channel; f -inno retained.')
 
 a=s.index('\t\tlocal savedTeleport');b=s.index('\t\tAineRuntime.attachPrivateCommands({',a)
 teleport=s[a:b];ast.parse(teleport)

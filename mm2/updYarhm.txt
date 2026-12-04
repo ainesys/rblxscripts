@@ -347,6 +347,54 @@ function AineRuntime.attachDeadChat()
 	AineRuntime.onClose(function() controller.enabled = false; table.clear(controller.seen) end)
 	return controller
 end
+function AineRuntime.createSpectator()
+	local players = game:GetService("Players")
+	local state = {generation = 0}
+	function state.stop()
+		state.generation = state.generation + 1
+		if state.connection then state.connection:Disconnect(); state.connection = nil end
+		if not state.target then return end
+		state.target = nil
+		local camera = workspace.CurrentCamera
+		local character = players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if camera then
+			camera.CameraSubject = humanoid or state.previousSubject
+			camera.CameraType = state.previousType
+		end
+	end
+	function state.start(target, duration)
+		if not target or target.Parent ~= players then error("Spectate target is not in this server.") end
+		local character = target.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local camera = workspace.CurrentCamera
+		if not camera or not humanoid or humanoid.Health <= 0 then error("Spectate target is not ready.") end
+		state.stop()
+		state.target = target
+		state.previousSubject, state.previousType = camera.CameraSubject, camera.CameraType
+		camera.CameraType = Enum.CameraType.Custom
+		camera.CameraSubject = humanoid
+		local generation = state.generation
+		state.connection = AineRuntime.connect(game:GetService("RunService").Heartbeat, function()
+			if target.Parent ~= players then state.stop(); return end
+			local currentCamera = workspace.CurrentCamera
+			local currentCharacter = target.Character
+			local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+			if currentCamera and currentHumanoid then
+				currentCamera.CameraType = Enum.CameraType.Custom
+				currentCamera.CameraSubject = currentHumanoid
+			end
+		end)
+		if duration then
+			task.delay(duration, function()
+				if state.generation == generation then state.stop() end
+			end)
+		end
+	end
+	AineRuntime.connect(players.LocalPlayer.CharacterAdded, state.stop)
+	AineRuntime.onClose(state.stop)
+	return state
+end
 function AineRuntime.attachPrivateCommands(handlers)
 	local control = {busy = false, seen = {}, admins = {}, denied = {}, history = {}, public = false, all = false}
 	local players = game:GetService("Players")
@@ -372,21 +420,26 @@ function AineRuntime.attachPrivateCommands(handlers)
 		local ownerPublicToggle = isOwner and command == "pub" and arg == "" and channel == "RBXGeneral"
 		if not whisper and not (control.public and channel == "RBXGeneral") and not ownerPublicToggle then return false end
 		if command == "gun" and arg == "-" then arg = "-k" end
-		if command == "p" then command = "pass" end
+		if command == "p" then command = "peek" end
+		if command == "spec" or command == "s" then command = "spectate" end
+		if command == "unspec" or command == "uns" then command = "unspectate" end
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
+		local viewing = command == "peek" or command == "spectate" or command == "unspectate"
 		local management = command == "pub" or command == "admin" or command == "unadmin"
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
+			or ((command == "peek" or command == "spectate") and arg ~= "")
+			or (command == "unspectate" and arg == "")
 			or (command == "wl" and arg ~= "") or (command == "f" and arg == "-inno")
 			or (command == "farm" and (arg == "" or arg == "-k"))
 			or (command == "lobby" and arg == "") or (command == "hide" and (arg == "" or arg == "gun"))) then return false end
 		local now = os.clock()
 		for key, time in pairs(control.seen) do if now - time > 5 then control.seen[key] = nil end end
 		local key = tostring(senderId) .. ":" .. (messageId and messageId ~= "" and messageId or request)
-		if (control.busy and not management) or control.seen[key] then return false end
+		if (control.busy and not management and not viewing) or control.seen[key] then return false end
 		control.seen[key] = now
 		control.history[senderId] = text
 		local function manage()
@@ -409,6 +462,9 @@ function AineRuntime.attachPrivateCommands(handlers)
 		end
 		if management then
 			local ok, err = pcall(manage)
+			if not ok and handlers.error then handlers.error(tostring(err)) end
+		elseif viewing then
+			local ok, err = pcall(function() handlers[command](arg, channel) end)
 			if not ok and handlers.error then handlers.error(tostring(err)) end
 		else
 			control.busy = true
@@ -9928,6 +9984,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	AineRuntime.connect(passGun.button.Destroying, function() passGun.auto = false end)
 
 	do
+		local spectator = AineRuntime.createSpectator()
 		local function resolveCommandTarget(query, allowProtected)
 			if query == "-m" then return findRole("Knife", "YARHM_findMurderer") end
 			if query == "-s" then return findRole("Gun", "YARHM_findSheriff") end
@@ -10079,6 +10136,9 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			fling = function(arg) commandFling(resolveCommandTarget(arg)) end,
 			pass = function(arg) passGun.run(false, resolveCommandTarget(arg, true)) end,
 			tp = teleportCommand,
+			peek = function(arg) spectator.start(resolveCommandTarget(arg, true), 1.5) end,
+			spectate = function(arg) spectator.start(resolveCommandTarget(arg, true)) end,
+			unspectate = spectator.stop,
 			error = function(message) getNotify()("Private command: " .. message:gsub("^.-:%d+:%s*", "")) end,
 		})
 	end

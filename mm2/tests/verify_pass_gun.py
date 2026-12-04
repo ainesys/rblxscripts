@@ -10,7 +10,7 @@ def section(start, end):
     return source[offset:source.index(end, offset)]
 
 landing = section("function AineRuntime.passGunLanding", "function AineRuntime.clone")
-control = section("\tlocal passGun =", '\n\tdo\n\t\tlocal function resolveCommandTarget')
+control = section("\tlocal passGun =", '\n\tdo\n\t\tlocal spectator =')
 join = section("\tdo\n\t\tlocal busy, teleportPending", "\n\tlocal passGun =")
 for block in (landing, control, join):
     ast.parse(block)
