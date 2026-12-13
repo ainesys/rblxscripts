@@ -395,6 +395,57 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.createAutoGunGate(gameplay)
+	local players = game:GetService("Players")
+	local state = {paused = false, generation = 0, waiting = false}
+	local watchedHumanoid
+	local function pause(value)
+		if state.paused == value then return end
+		state.paused = value
+		state.generation = state.generation + 1
+		if state.changed then state.changed() end
+	end
+	local function died()
+		state.waiting = false
+		pause(true)
+	end
+	function state.ready()
+		local lp = players.LocalPlayer
+		local humanoid = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid ~= watchedHumanoid then
+			watchedHumanoid = humanoid
+			AineRuntime.connect(humanoid.Died, function()
+				if watchedHumanoid == humanoid and lp.Character and lp.Character:FindFirstChildOfClass("Humanoid") == humanoid then
+					if state.waiting then pause(true) else died() end
+				end
+			end)
+		end
+		local env = getgenv and getgenv()
+		local dead = env and env.YARHM_isDeadInRound
+		local alive = env and env.YARHM_isAliveInRound
+		local physicallyAlive = humanoid and humanoid.Health > 0
+		if state.waiting then
+			if not physicallyAlive or (dead and dead(lp)) or (alive and not alive(lp)) then return false end
+			state.waiting = false
+			pause(false)
+		elseif not physicallyAlive or (dead and dead(lp)) then died() end
+		return not AineRuntime.closed and not state.paused
+	end
+	if gameplay then
+		local start = gameplay:FindFirstChild("RoundStart")
+		local finish = gameplay:FindFirstChild("RoundEndFade")
+		if start and start:IsA("RemoteEvent") then
+			AineRuntime.connect(start.OnClientEvent, function()
+				state.generation = state.generation + 1
+				state.waiting = true
+				pause(true)
+			end)
+		end
+		if finish and finish:IsA("RemoteEvent") then AineRuntime.connect(finish.OnClientEvent, died) end
+	end
+	AineRuntime.onClose(died)
+	return state
+end
 function AineRuntime.createHackerList()
 	local players = game:GetService("Players")
 	local entries, order = {}, {}
@@ -9745,8 +9796,10 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		if not ok then notify("Shot failed: " .. tostring(err)) end
 	end
 
+	local autoGunGate = AineRuntime.createAutoGunGate(gameplay)
 	local lastGrab = 0
-	local function onGrabGunClick(silent)
+	local function onGrabGunClick(silent, continuePickup)
+		if continuePickup and not continuePickup() then return end
 		if tick() - lastGrab < 0.3 then return end
 		lastGrab = tick()
 		releaseFarm(true)
@@ -9787,6 +9840,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		local prevPos = char:GetPivot()
 
 		pcall(function()
+			if continuePickup and not continuePickup() then return end
 			if firetouchinterest and touchPart then
 				gunDrop:PivotTo(rootPart.CFrame)
 				firetouchinterest(rootPart, touchPart, 0)
@@ -9797,11 +9851,14 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 
 		task.spawn(function()
 			task.wait(0.08)
+			if continuePickup and not continuePickup() then return end
+			if lp.Character ~= char then return end
 			if not lp.Backpack:FindFirstChild("Gun") and not char:FindFirstChild("Gun") then
 				pcall(function()
 					char:PivotTo(gunDrop:GetPivot())
 					task.wait(0.2)
-					char:PivotTo(prevPos)
+					local humanoid = char:FindFirstChildOfClass("Humanoid")
+					if lp.Character == char and humanoid and humanoid.Health > 0 then char:PivotTo(prevPos) end
 				end)
 			end
 		end)
@@ -10089,6 +10146,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	local autoGrab = false
 	local autoGrabElapsed = 0
 	local autoGrabConnection = AineRuntime.connect(rs2.Heartbeat, function(dt)
+		if not autoGunGate.ready() then autoGrabElapsed = 0; return end
 		autoGrabElapsed = autoGrabElapsed + dt
 		if (not autoGrab and not autoHunt) or autoGrabBusy or flingBusy or farmCombat.busy
 			or teleportShotBusy or autoGrabElapsed < 0.5 then return end
@@ -10097,6 +10155,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		local char = lp.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local backpack = lp:FindFirstChildOfClass("Backpack")
+		local generation = autoGunGate.generation
 		if not hum or hum.Health <= 0 or not backpack then return end
 		if autoHunt and not farmRoundEnded and tick() >= huntRetryAt
 			and (char:FindFirstChild("Knife") or backpack:FindFirstChild("Knife")) then
@@ -10105,7 +10164,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 				autoGrabBusy = true
 				task.spawn(function()
 					local ok, err = pcall(function()
-						if autoHunt and not AineRuntime.closed and not farmRoundEnded then
+						if autoHunt and not AineRuntime.closed and not farmRoundEnded
+							and autoGunGate.ready() and autoGunGate.generation == generation then
 							releaseFarm(true)
 							killSheriffTarget(target)
 						end
@@ -10128,7 +10188,9 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		if not workspace:FindFirstChild("GunDrop", true) then return end
 		autoGrabBusy = true
 		task.spawn(function()
-			pcall(onGrabGunClick, true)
+			pcall(onGrabGunClick, true, function()
+				return autoGrab and lp.Character == char and autoGunGate.ready() and autoGunGate.generation == generation
+			end)
 			task.wait(0.4)
 			autoGrabBusy = false
 		end)
@@ -10292,12 +10354,14 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		setFarmEnabled(true, true)
 	end)
 	local function updateAutoGunButton()
-		grabGunBtn.Text = autoHunt and (autoGrab and "Auto Hunt\nGun ON" or "Auto Hunt\nGun OFF")
+		local paused = autoGunGate.paused and (autoGrab or autoHunt)
+		grabGunBtn.Text = paused and "Auto Gun\nPAUSED" or autoHunt and (autoGrab and "Auto Hunt\nGun ON" or "Auto Hunt\nGun OFF")
 			or (autoGrab and "Auto\nGun ON" or "Grab\nGun")
 		grabGunBtn.TextColor3 = autoHunt and Color3.fromRGB(255, 110, 110) or Color3.new(1, 1, 1)
-		grabGunBtn.BackgroundColor3 = autoHunt and Color3.fromRGB(40, 40, 40)
+		grabGunBtn.BackgroundColor3 = paused and Color3.fromRGB(90, 75, 35) or autoHunt and Color3.fromRGB(40, 40, 40)
 			or (autoGrab and Color3.fromRGB(0, 195, 110) or Color3.fromRGB(0, 140, 90))
 	end
+	autoGunGate.changed = updateAutoGunButton
 	bindSwipe(grabGunBtn, function() onGrabGunClick(false) end, function()
 		autoGrab = not autoGrab
 		updateAutoGunButton()
