@@ -450,8 +450,75 @@ function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
 	end
 	AineRuntime.connect(game:GetService("RunService").Heartbeat, tryPeek)
 end
+function AineRuntime.createChatRelay()
+	local chat = game:GetService("TextChatService")
+	local players = game:GetService("Players")
+	local state = {generation = 0}
+	local function channels()
+		local folder = chat:FindFirstChild("TextChannels")
+		if not folder then error("Chat channels are unavailable.") end
+		return folder
+	end
+	local function general()
+		local channel = channels():FindFirstChild("RBXGeneral")
+		if not channel then error("Public chat is unavailable.") end
+		return channel
+	end
+	local function selectChannel(channel)
+		local input = chat:FindFirstChildOfClass("ChatInputBarConfiguration")
+		if input then input.TargetTextChannel = channel end
+	end
+	local function whisper(target)
+		if not target or target == players.LocalPlayer or target.Parent ~= players then error("Private chat recipient is unavailable.") end
+		local folder = channels()
+		local first = "RBXWhisper:" .. players.LocalPlayer.UserId .. "_" .. target.UserId
+		local second = "RBXWhisper:" .. target.UserId .. "_" .. players.LocalPlayer.UserId
+		return folder:FindFirstChild(first) or folder:FindFirstChild(second)
+	end
+	function state.unpriv()
+		state.generation = state.generation + 1
+		state.recipient = nil
+		selectChannel(general())
+	end
+	function state.send(message)
+		if AineRuntime.closed then return end
+		local channel
+		if state.recipient then
+			channel = whisper(state.recipient)
+			if not channel then error("Private chat channel is unavailable; use unpriv to return to public chat.") end
+		else channel = general() end
+		selectChannel(channel)
+		channel:SendAsync(message)
+	end
+	function state.priv(target, message)
+		state.generation = state.generation + 1
+		local generation = state.generation
+		local channel = whisper(target)
+		if not channel then
+			local commands = chat:FindFirstChild("TextChatCommands")
+			local command = commands and commands:FindFirstChild("RBXWhisperCommand")
+			if not command or not command.Enabled then error("Whisper command is unavailable.") end
+			local alias = command.PrimaryAlias
+			if alias:sub(1, 1) ~= "/" then alias = "/" .. alias end
+			general():SendAsync(alias .. " @" .. target.Name)
+			local deadline = os.clock() + 3
+			repeat
+				if AineRuntime.closed or state.generation ~= generation then return end
+				channel = whisper(target)
+				if channel then break end
+				NativeTask.wait(0.05)
+			until os.clock() >= deadline
+		end
+		if AineRuntime.closed or state.generation ~= generation then return end
+		if not channel then error("Could not open private chat with that player.") end
+		state.recipient = target
+		state.send(message)
+	end
+	AineRuntime.onClose(function() state.generation = state.generation + 1; state.recipient = nil end)
+	return state
+end
 function AineRuntime.attachPrivateCommands(handlers)
-	local control = {busy = false, seen = {}, admins = {}, denied = {}, history = {}, public = false, all = false}
+	local control = {busy = false, seen = {}, admins = {}, denied = {}, history = {}, relay = {}, public = false, all = false}
 	local players = game:GetService("Players")
 	local function feedback(message) if handlers.notice then handlers.notice(message) end end
 	function control.receive(senderId, text, channel, messageId)
@@ -465,15 +532,46 @@ function AineRuntime.attachPrivateCommands(handlers)
 		first, second = tonumber(first), tonumber(second)
 		local whisper = (first == senderId and second == lp.UserId) or (second == senderId and first == lp.UserId)
 		if type(text) ~= "string" then return false end
-		text = text:lower():match("^%s*(.-)%s*$"):gsub("%s+", " ")
+		local originalText = text:match("^%s*(.-)%s*$")
+		text = originalText:lower():gsub("%s+", " ")
 		local request = text
-		if text == ".." or text == "..." then
+		if (text == ".." or text == "...") and not (whisper and control.relay[senderId]) then
 			if not control.history[senderId] then return false end
 			text = control.history[senderId]
 		end
 		local command, arg = text:match("^(%S+)%s*(.-)$")
 		local ownerPublicToggle = isOwner and command == "pub" and arg == "" and channel == "RBXGeneral"
 		if not whisper and not (control.public and channel == "RBXGeneral") and not ownerPublicToggle then return false end
+		local rawCommand, rawArg = originalText:match("^(%S+)%s*(.-)$")
+		rawCommand = rawCommand and rawCommand:lower()
+		local chatToggle = rawCommand == "chat" and rawArg == ""
+		local privateCommand = rawCommand == "priv" or (rawCommand == "unpriv" and rawArg == "")
+		local relayMessage = whisper and control.relay[senderId] and not chatToggle and not privateCommand
+		if chatToggle or privateCommand or relayMessage then
+			if not whisper then return false end
+			local now = os.clock()
+			for id, timestamp in pairs(control.seen) do if now - timestamp > 5 then control.seen[id] = nil end end
+			local key = tostring(senderId) .. ":" .. (messageId and messageId ~= "" and messageId or originalText)
+			if control.seen[key] then return false end
+			control.seen[key] = now
+			if chatToggle then
+				control.relay[senderId] = not control.relay[senderId] or nil
+				feedback(control.relay[senderId] and "Whisper chat relay ON." or "Whisper chat relay OFF.")
+			else
+				AineRuntime.spawn(function()
+					local ok, err = pcall(function()
+						if rawCommand == "priv" then
+							local prefix, message = rawArg:match("^(%S+)%s+(.+)$")
+							if not prefix or not message then error("Use priv <player> <message>.") end
+							handlers.priv(prefix:lower(), message)
+						elseif privateCommand then handlers.unpriv()
+						else handlers.chat(originalText) end
+					end)
+					if not ok and handlers.error then handlers.error(tostring(err)) end
+				end)
+			end
+			return true
+		end
 		if command == "gun" and arg == "-" then arg = "-k" end
 		if command == "p" then command = "peek" end
 		if command == "spec" or command == "s" then command = "spectate" end
@@ -505,7 +603,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 			elseif arg == "-a" or arg == "-all" then
 				control.all = command == "admin"
 				table.clear(control.admins); table.clear(control.denied)
-				if not control.all then table.clear(control.history) end
+				if not control.all then table.clear(control.history); table.clear(control.relay) end
 				feedback(control.all and "Everyone is admin for this session." or "All session admins removed.")
 			else
 				local target = handlers.resolveAdmin(arg)
@@ -513,6 +611,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 				control.admins[target.UserId] = command == "admin" or nil
 				control.denied[target.UserId] = command == "unadmin" or nil
 				control.history[target.UserId] = nil
+				control.relay[target.UserId] = nil
 				feedback((command == "admin" and "Session admin added: @" or "Session admin removed: @") .. target.Name)
 			end
 		end
@@ -538,7 +637,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 		end
 	end)
 	AineRuntime.onClose(function()
-		table.clear(control.seen); table.clear(control.admins); table.clear(control.denied); table.clear(control.history)
+		table.clear(control.seen); table.clear(control.admins); table.clear(control.denied); table.clear(control.history); table.clear(control.relay)
 		control.public, control.all = false, false
 	end)
 	return control
@@ -10061,6 +10160,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 
 	do
 		local spectator = AineRuntime.createSpectator()
+		local chatRelay = AineRuntime.createChatRelay()
 		AineRuntime.attachRoundPeek(spectator, gameplay, function()
 			return findRole("Knife", "YARHM_findMurderer")
 		end)
@@ -10215,6 +10315,9 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		AineRuntime.attachPrivateCommands({
 			resolveAdmin = function(arg) return resolveCommandTarget(arg, true) end,
 			notice = function(message) getNotify()(message) end,
+			chat = chatRelay.send,
+			priv = function(prefix, message) chatRelay.priv(resolveCommandTarget(prefix, true), message) end,
+			unpriv = chatRelay.unpriv,
 			wl = function(arg)
 				local target = resolveCommandTarget(arg)
 				if target then AineRuntime.whitelistPlayer(target); getNotify()("Session whitelist added: @" .. target.Name) end
