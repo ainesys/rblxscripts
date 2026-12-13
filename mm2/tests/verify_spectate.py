@@ -135,7 +135,7 @@ AineRuntime.closed=false
 print("PASS: round-start waits for ready murderer, peeks once for two seconds, preserves manual viewing, supports cancellation, and clears pending/automatic views on round end or timeout/close.")
 
 start = source.index('\t\tAineRuntime.attachRoundPeek(spectator, gameplay, function()')
-end = source.index('\n\t\tend)', start)
+end = source.index('\n\t\tend, function()', start)
 resolver = source[start:end] + '\nend)'
 lua.execute("""
 local used=false
@@ -215,3 +215,17 @@ roles:fire({EarlyMurderer={Role='Innocent'}})
 roles:fire('invalid');assert(view.target==nil)
 """)
 print("PASS: role data triggers immediate two-second peek before RoundStart and without any weapon; late data wakes a pending peek immediately; repeated role/start events do not double-peek; cancellation and dead/invalid role payloads are respected.")
+
+lua.execute("""
+local roundStart=signal();local roleData=signal()
+local gameplay={FindFirstChild=function(_,name)
+ local s=name=='RoundStart' and roundStart or name=='PlayerDataChanged' and roleData
+ if s then return {IsA=function() return true end,OnClientEvent=s} end
+end}
+local calls=0
+local view={generation=0,start=function() calls=calls+1 end}
+AineRuntime.attachRoundPeek(view,gameplay,function() return target end,function() return false end)
+roundStart:fire();roleData:fire({EarlyMurderer={Role='Murderer'}});heartbeat:fire()
+assert(calls==0)
+""")
+print("PASS: active native camera modes suppress automatic spectating from round-start and role-data events.")

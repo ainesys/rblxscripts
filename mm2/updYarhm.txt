@@ -398,13 +398,13 @@ end
 function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, isBusy)
 	local players = game:GetService("Players")
 	local runService = game:GetService("RunService")
-	local state = {auto = false, nextWalk = 0}
+	local state = {auto = false}
 	local binding = "YARHMFollowCamera"
 	local function body(player)
 		local character = player and player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if humanoid and humanoid.Health > 0 and root then return humanoid, root, character end
+		if humanoid and root then return humanoid, root, character end
 	end
 	local function stopWalking()
 		if state.walkHumanoid then
@@ -416,16 +416,32 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 		state.target = nil
 		stopWalking()
 	end
+	local function restoreNativeCamera()
+		spectator.stop()
+		local humanoid = body(players.LocalPlayer)
+		local camera = workspace.CurrentCamera
+		if camera and humanoid then
+			camera.CameraType = Enum.CameraType.Custom
+			camera.CameraSubject = humanoid
+		end
+	end
 	function state.follow(target)
 		if not target or target == players.LocalPlayer or target.Parent ~= players then error("Follow target is unavailable.") end
-		if not body(players.LocalPlayer) or not isAlive(players.LocalPlayer) then error("You must be alive to follow.") end
+		local humanoid, root, character = body(players.LocalPlayer)
+		local _, targetRoot = body(target)
+		if not humanoid then error("Your character is not ready to walk.") end
+		if not targetRoot then error("Follow target's character is not ready.") end
 		state.unfollow()
-		spectator.stop()
-		state.target, state.character = target, players.LocalPlayer.Character
-		state.nextWalk = 0
+		restoreNativeCamera()
+		if (targetRoot.Position - root.Position).Magnitude > 300 then
+			character:PivotTo(character:GetPivot() + (targetRoot.Position - root.Position) + Vector3.new(0, 0, 4))
+			root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+		end
+		state.target, state.character = target, character
 	end
 	function state.toggleAuto()
 		state.auto = not state.auto
+		if state.auto then restoreNativeCamera() end
 		return state.auto
 	end
 	function state.unauto() state.auto = false end
@@ -433,8 +449,9 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 		if AineRuntime.closed then state.unfollow(); return end
 		local lp = players.LocalPlayer
 		local humanoid, root = body(lp)
-		if not humanoid or not isAlive(lp) then state.unfollow(); return end
+		if not humanoid then stopWalking(); return end
 		if state.target and (state.target.Parent ~= players or state.character ~= lp.Character) then state.unfollow() end
+		if not state.target and (humanoid.Health <= 0 or not isAlive(lp)) then stopWalking(); return end
 		if isBusy and isBusy() then stopWalking(); return end
 		local target = state.target
 		if not target and state.auto then
@@ -443,26 +460,29 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 		end
 		if not target or target == lp or target.Parent ~= players then stopWalking(); return end
 		local targetHumanoid, targetRoot, targetCharacter = body(target)
-		if not targetHumanoid or not isAlive(target) then stopWalking(); return end
+		if not targetHumanoid then stopWalking(); return end
+		if not state.target and (targetHumanoid.Health <= 0 or not isAlive(target)) then return end
 		if state.target then
 			local distance = (targetRoot.Position - root.Position).Magnitude
 			if distance > 4 then
-				if os.clock() >= state.nextWalk then
-					state.nextWalk = os.clock() + 0.1
-					state.walkHumanoid = humanoid
-					humanoid:MoveTo(targetRoot.Position)
-				end
+				state.walkHumanoid = humanoid
+				humanoid:MoveTo(targetRoot.Position)
 			else stopWalking() end
 		end
 		if spectator.target then return end
 		local camera = workspace.CurrentCamera
 		local head = targetCharacter:FindFirstChild("Head")
 		local focus = head and head.Position or targetRoot.Position
-		if camera and (focus - camera.CFrame.Position).Magnitude > 0.01 then
-			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, focus)
+		if camera then
+			local ownHead = lp.Character:FindFirstChild("Head")
+			local anchor = ownHead and ownHead.Position or root.Position
+			local direction = focus - anchor
+			if direction.Magnitude > 0.01 then
+				camera.CFrame = CFrame.lookAt(camera.CFrame.Position, camera.CFrame.Position + direction)
+			end
 		end
 	end
-	runService:BindToRenderStep(binding, Enum.RenderPriority.Camera.Value + 1, update)
+	runService:BindToRenderStep(binding, Enum.RenderPriority.Camera.Value - 1, update)
 	AineRuntime.onClose(function()
 		state.auto = false
 		state.unfollow()
@@ -470,13 +490,14 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 	end)
 	return state
 end
-function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
+function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer, shouldPeek)
 	if not gameplay then return end
 	local startEvent = gameplay:FindFirstChild("RoundStart")
 	local pending, autoGeneration, roleTarget
 	local claimed = false
 	local function tryPeek()
 		if not pending then return end
+		if shouldPeek and not shouldPeek() then pending = nil; return end
 		local now = os.clock()
 		if AineRuntime.closed or spectator.generation ~= pending.generation or now > pending.deadline then
 			pending = nil; return
@@ -10250,7 +10271,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		end)
 		AineRuntime.attachRoundPeek(spectator, gameplay, function()
 			return findRole("Knife", "YARHM_findMurderer")
-		end)
+		end, function() return not followCamera.auto and not followCamera.target end)
 		local function resolveCommandTarget(query, allowProtected)
 			if query == "-m" then return findRole("Knife", "YARHM_findMurderer") end
 			if query == "-s" then return findRole("Gun", "YARHM_findSheriff") end
