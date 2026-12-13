@@ -395,6 +395,117 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.huntKnifeAttack(knife, character, root, target)
+	if knife.Enabled == false then return nil end
+	local targetCharacter = target.Character
+	local targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+	local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+	if not targetRoot or not targetHumanoid or targetHumanoid.Health <= 0 then return nil end
+	local hand = character:FindFirstChild("RightHand") or knife:FindFirstChild("Handle") or root
+	local origin, distance = hand.Position, (targetRoot.Position - root.Position).Magnitude
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {character}
+	local hit = workspace:Raycast(origin, targetRoot.Position - origin, params)
+	if hit and not hit.Instance:IsDescendantOf(targetCharacter) then return nil end
+	if distance <= 7 then
+		local stab = knife:FindFirstChild("Stab", true)
+		if stab and stab:IsA("RemoteEvent") then stab:FireServer("Slash") else knife:Activate() end
+		return 0.35
+	end
+	local events = knife:FindFirstChild("Events")
+	local thrown = events and events:FindFirstChild("KnifeThrown")
+	if not thrown or not thrown:IsA("RemoteEvent") then return nil end
+	local speed = tonumber(knife:GetAttribute("ThrowSpeed"))
+	if not speed or speed <= 0 then
+		-- Estimated fallback; the tool attribute or local setting can calibrate travel time.
+		speed = getgenv and tonumber(getgenv().YARHM_knifeThrowSpeed) or nil
+		if not speed or speed <= 0 then speed = 150 end
+	end
+	local ok, ping = pcall(function() return game:GetService("Players").LocalPlayer:GetNetworkPing() end)
+	local lead = math.clamp(distance / speed + (ok and math.clamp(ping, 0, 0.25) or 0), 0, 3)
+	local velocity = targetRoot.AssemblyLinearVelocity
+	if velocity.Magnitude < 1 then velocity = targetHumanoid.MoveDirection * targetHumanoid.WalkSpeed end
+	local predicted = targetRoot.Position + velocity * lead
+	thrown:FireServer(CFrame.new(origin), CFrame.new(predicted))
+	return 1
+end
+function AineRuntime.createKnifeHunter(follower, options)
+	local players = game:GetService("Players")
+	local state = {active = false, nextTick = 0, nextAttack = 0}
+	local function body(player)
+		local character = player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and root then return humanoid, root, character end
+	end
+	local function eligible(player, innocentsOnly)
+		return player and player ~= players.LocalPlayer and player.Parent == players
+			and not AineRuntime.isProtectedPlayer(player) and body(player) and options.alive(player)
+			and (not innocentsOnly or options.role(player) == "Innocent")
+	end
+	function state.stop()
+		state.active = false
+		if follower.target == state.target then follower.unfollow() end
+		if state.humanoid then pcall(function() state.humanoid.WalkSpeed = state.previousSpeed end) end
+		state.target, state.humanoid, state.character = nil, nil, nil
+	end
+	function state.start(target)
+		local lp = players.LocalPlayer
+		local humanoid, _, character = body(lp)
+		if not humanoid or not options.alive(lp) or not options.isMurderer() then error("You must be the living murderer to hunt.") end
+		if target and not eligible(target, false) then error("Hunt target is unavailable or protected.") end
+		if options.busy() then error("Another action is busy; retry hunt.") end
+		state.stop()
+		options.prepare()
+		AineRuntime.remember(humanoid, "WalkSpeed")
+		state.humanoid, state.character, state.previousSpeed = humanoid, character, humanoid.WalkSpeed
+		state.active, state.all, state.selected = true, target == nil, target
+		state.nextTick, state.nextAttack = 0, 0
+		humanoid.WalkSpeed = 18
+	end
+	local function update()
+		if not state.active or os.clock() < state.nextTick then return end
+		state.nextTick = os.clock() + 0.1
+		local lp = players.LocalPlayer
+		local humanoid, root, character = body(lp)
+		if AineRuntime.closed or character ~= state.character or not humanoid or not options.alive(lp) or not options.isMurderer() then state.stop(); return end
+		if options.interrupted and options.interrupted() then state.stop(); return end
+		if state.target and follower.target ~= state.target and eligible(state.target, state.all) then state.stop(); return end
+		humanoid.WalkSpeed = 18
+		if options.busy() then return end
+		local target = state.target
+		if not eligible(target, state.all) then
+			target = state.selected
+			if state.all then
+				local nearest = math.huge
+				for _, candidate in ipairs(players:GetPlayers()) do
+					if eligible(candidate, true) then
+						local _, candidateRoot = body(candidate)
+						local distance = (candidateRoot.Position - root.Position).Magnitude
+						if distance < nearest then target, nearest = candidate, distance end
+					end
+				end
+			end
+			if not eligible(target, state.all) then state.stop(); options.notice("Hunt finished: no living targets remain."); return end
+			follower.follow(target)
+			state.target = target
+		end
+		local backpack = lp:FindFirstChildOfClass("Backpack")
+		local knife = character:FindFirstChild("Knife") or (backpack and backpack:FindFirstChild("Knife"))
+		if not knife then return end
+		if knife.Parent ~= character then humanoid:EquipTool(knife); return end
+		if os.clock() < state.nextAttack then return end
+		local cooldown = AineRuntime.huntKnifeAttack(knife, character, root, target)
+		if cooldown then state.nextAttack = os.clock() + cooldown end
+	end
+	AineRuntime.connect(game:GetService("RunService").Heartbeat, function()
+		local ok, err = pcall(update)
+		if not ok then state.stop(); options.notice("Hunt stopped: " .. tostring(err)) end
+	end)
+	AineRuntime.onClose(state.stop)
+	return state
+end
 function AineRuntime.createFollowNavigator()
 	local service = game:GetService("PathfindingService")
 	local state = {generation = 0, nextPlan = 0}
@@ -798,13 +909,14 @@ function AineRuntime.attachPrivateCommands(handlers)
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
 		local viewing = command == "peek" or command == "spectate" or command == "unspectate"
-			or command == "auto" or command == "unauto" or command == "unfollow"
+			or command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt"
 		local management = command == "pub" or command == "admin" or command == "unadmin"
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
 			or ((command == "k" or command == "shoot" or command == "follow") and arg ~= "")
-			or ((command == "auto" or command == "unauto" or command == "unfollow") and arg == "")
+			or command == "hunt"
+			or ((command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt") and arg == "")
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
 			or command == "peek" or command == "spectate"
 			or (command == "unspectate" and arg == "")
@@ -10392,6 +10504,26 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		end, spectator, function()
 			return teleportShotBusy or flingBusy or autoGrabBusy or farmCombat.busy
 		end)
+		local knifeHunter = AineRuntime.createKnifeHunter(followCamera, {
+			alive = function(player) local f = getgenv().YARHM_isAliveInRound; return not farmRoundEnded and f and f(player) end,
+			role = function(player)
+				local backpack = player:FindFirstChildOfClass("Backpack")
+				if (player.Character and player.Character:FindFirstChild("Gun")) or (backpack and backpack:FindFirstChild("Gun")) then return "Hero" end
+				local role = getgenv().YARHM_playerRole
+				return role and role(player)
+			end,
+			isMurderer = function() return findRole("Knife", "YARHM_findMurderer") == game.Players.LocalPlayer end,
+			interrupted = function() return farmEnabled or autoHunt or autoGrab or flyUtility:IsFlying() end,
+			busy = function() return teleportShotBusy or flingBusy or autoGrabBusy or farmCombat.busy end,
+			prepare = function()
+				autoHunt, autoGrab = false, false
+				updateAutoGunButton()
+				if farmEnabled then setFarmEnabled(false) end
+				releaseFarm(true)
+				if flyUtility:IsFlying() then flyUtility:Stop(); updateFlySwitch(false) end
+			end,
+			notice = function(message) getNotify()(message) end,
+		})
 		AineRuntime.attachRoundPeek(spectator, gameplay, function()
 			return findRole("Knife", "YARHM_findMurderer")
 		end, function() return not followCamera.auto and not followCamera.target end)
@@ -10568,13 +10700,18 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			peek = function(arg) spectator.start(resolvePeekTarget(arg), 1.5) end,
 			spectate = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true)) end,
 			unspectate = spectator.stop,
+			hunt = function(arg)
+				if arg == "" then knifeHunter.start() else knifeHunter.start(resolveAttackTarget(arg)) end
+			end,
+			unhunt = knifeHunter.stop,
 			follow = function(arg)
+				knifeHunter.stop()
 				followCamera.follow(resolveCommandTarget(arg, true))
 				if farmEnabled then setFarmEnabled(false) end
 				releaseFarm(true)
 				if flyUtility:IsFlying() then flyUtility:Stop(); updateFlySwitch(false) end
 			end,
-			unfollow = followCamera.unfollow,
+			unfollow = function() knifeHunter.stop(); followCamera.unfollow() end,
 			auto = function() getNotify()(followCamera.toggleAuto() and "Auto camera ON." or "Auto camera OFF.") end,
 			unauto = followCamera.unauto,
 			error = function(message) getNotify()("Private command: " .. message:gsub("^.-:%d+:%s*", "")) end,
