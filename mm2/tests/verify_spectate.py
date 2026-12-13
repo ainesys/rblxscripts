@@ -66,7 +66,7 @@ for _,key in ipairs({'peek','spectate','unspectate'}) do
 end
 local c=AineRuntime.attachPrivateCommands(handlers)
 c.busy=true
-for i,text in ipairs({'peek bob','p bob','spectate bob','spec bob','s bob','unspec','uns','unspectate'}) do
+for i,text in ipairs({'peek bob','p bob','spectate bob','spec bob','spec bob','unspec','uns','unspectate'}) do
  assert(c.receive(20,text,'RBXWhisper:10_20',tostring(i)))
 end
 assert(#calls==8 and calls[1][1]=='peek' and calls[2][1]=='peek')
@@ -75,7 +75,7 @@ assert(calls[6][1]=='unspectate' and calls[7][1]=='unspectate' and calls[8][1]==
 assert(c.busy)
 assert(not c.receive(99,'spec bob','RBXWhisper:10_99','unauthorized'))
 assert(not c.receive(20,'spec bob','RBXGeneral','public'))
-for i,text in ipairs({'peek','p','spectate','spec','s','peek -m','p -s','spectate -m','spec -s','s -s'}) do
+for i,text in ipairs({'peek','p','spectate','spec','spectate','peek -m','p -s','spectate -m','spec -s','spec -s'}) do
  assert(c.receive(20,text,'RBXWhisper:10_20','default-'..i))
 end
 assert(not c.receive(20,'uns bob','RBXWhisper:10_20','extra'))

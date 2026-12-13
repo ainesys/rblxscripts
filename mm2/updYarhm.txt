@@ -968,7 +968,8 @@ function AineRuntime.attachPrivateCommands(handlers)
 		end
 		if command == "gun" and arg == "-" then arg = "-k" end
 		if command == "p" then command = "peek" end
-		if command == "spec" or command == "s" then command = "spectate" end
+		if command == "spec" then command = "spectate" end
+		if command == "s" then command = "shoot" end
 		if command == "unspec" or command == "uns" then command = "unspectate" end
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
