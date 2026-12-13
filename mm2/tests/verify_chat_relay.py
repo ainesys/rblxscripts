@@ -57,13 +57,14 @@ NativeTask.wait=function(seconds)
 end
 relay.priv(recipient,'Cancelled private message')
 assert(relay.recipient==nil and input.TargetTextChannel==general and #privateMessages==previousPrivateCount)
+local commandCalls={}
 local c=AineRuntime.attachPrivateCommands({
  chat=relay.send,
  priv=function(prefix,text) assert(prefix=='exa');relay.priv(recipient,text) end,
  unpriv=relay.unpriv,
  error=function(message) errors[#errors+1]=message end,
  notice=function(message) notices[#notices+1]=message end,
- k=function() error('relay text must not execute other commands') end
+ k=function(arg) commandCalls[#commandCalls+1]=arg end
 })
 local function receive(text,id,who,channel)
  return c.receive(who or 20,text,channel or 'RBXWhisper:10_20',id)
@@ -75,6 +76,17 @@ local count=#publicMessages
 assert(not receive('MiXeD  Spacing!','echo-1') and #publicMessages==count)
 assert(receive('..','dots') and publicMessages[#publicMessages]=='..')
 assert(receive('k someone','literal-command') and publicMessages[#publicMessages]=='k someone')
+assert(#commandCalls==0)
+local echoCount=#publicMessages
+assert(receive('/K Someone','escaped-command') and commandCalls[1]=='someone')
+assert(c.relay[20] and #publicMessages==echoCount)
+assert(receive('/..','escaped-repeat') and commandCalls[2]=='someone')
+assert(not receive('/doesnotexist','unknown-command') and #publicMessages==echoCount)
+assert(not receive('/','empty-command') and #publicMessages==echoCount)
+assert(not receive('/k someone','bad-escape',99,'RBXWhisper:10_99'))
+assert(not receive('/k someone','wrong-escape',20,'RBXWhisper:20_30'))
+assert(#commandCalls==2)
+assert(receive('Normal TEXT','after-command') and publicMessages[#publicMessages]=='Normal TEXT')
 assert(not receive('PUBLIC MUST NOT ECHO','public',20,'RBXGeneral'))
 assert(not receive('Wrong whisper','wrong',20,'RBXWhisper:20_30'))
 assert(not receive('Unauthorized','unauthorized',99,'RBXWhisper:10_99'))
@@ -84,13 +96,13 @@ assert(not receive('chat','public-toggle',20,'RBXGeneral'))
 assert(not receive('unpriv','public-reset',20,'RBXGeneral'))
 assert(not receive('priv exa SECRET','public-priv',20,'RBXGeneral'))
 folder['RBXWhisper:10_30']=private
-assert(receive('priv ExA Keep THIS Case!','private-send'))
+assert(receive('/priv ExA Keep THIS Case!','private-send'))
 assert(privateMessages[#privateMessages]=='Keep THIS Case!')
 assert(receive('Private follow-up','private-follow') and privateMessages[#privateMessages]=='Private follow-up')
-assert(receive('unpriv','reset') and input.TargetTextChannel==general)
+assert(receive('/unpriv','reset') and input.TargetTextChannel==general)
 assert(receive('Back to PUBLIC','public-follow') and publicMessages[#publicMessages]=='Back to PUBLIC')
 assert(receive('priv exa','missing-body') and #errors==1)
-assert(receive('chat','toggle-off') and not c.relay[20])
+assert(receive('/chat','toggle-off') and not c.relay[20])
 assert(not receive('No longer echoed','disabled'))
 assert(receive('chat','toggle-on-again'))
 players.LocalPlayer.Name='ScriptAccount'
@@ -121,4 +133,4 @@ assert(not greet('ScriptAccount','revoked',30))
 for _,fn in ipairs(cleanups) do fn() end
 assert(not c.relay[20])
 """)
-print("PASS: whisper-only relay toggle, original case/spacing, literal command text while relaying, duplicates/auth/loop rejection, private prefix routing, whisper creation, no public fallback, unpriv resets input/output to general, missing arguments and close cleanup.")
+print("PASS: whisper-only relay toggle, original case/spacing, literal text versus slash commands/repeat while relaying, duplicates/auth/loop rejection, private prefix routing, whisper creation, no public fallback, unpriv resets input/output to general, missing arguments and close cleanup.")

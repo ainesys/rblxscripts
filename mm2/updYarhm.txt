@@ -747,9 +747,14 @@ function AineRuntime.attachPrivateCommands(handlers)
 			end
 		end
 		local originalText = text:match("^%s*(.-)%s*$")
+		local commandEscape = whisper and control.relay[senderId] and originalText:sub(1, 1) == "/"
+		if commandEscape then
+			originalText = originalText:sub(2):match("^%s*(.-)%s*$")
+			if originalText == "" then return false end
+		end
 		text = originalText:lower():gsub("%s+", " ")
-		local request = text
-		if (text == ".." or text == "...") and not (whisper and control.relay[senderId]) then
+		local request = (commandEscape and "/" or "") .. text
+		if (text == ".." or text == "...") and not (whisper and control.relay[senderId] and not commandEscape) then
 			if not control.history[senderId] then return false end
 			text = control.history[senderId]
 		end
@@ -760,7 +765,7 @@ function AineRuntime.attachPrivateCommands(handlers)
 		rawCommand = rawCommand and rawCommand:lower()
 		local chatToggle = rawCommand == "chat" and rawArg == ""
 		local privateCommand = rawCommand == "priv" or (rawCommand == "unpriv" and rawArg == "")
-		local relayMessage = whisper and control.relay[senderId] and not chatToggle and not privateCommand
+		local relayMessage = whisper and control.relay[senderId] and not commandEscape and not chatToggle and not privateCommand
 		if chatToggle or privateCommand or relayMessage then
 			if not whisper then return false end
 			local now = os.clock()
