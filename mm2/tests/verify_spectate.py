@@ -165,7 +165,7 @@ view.stop()
 print("PASS: round-start role resolver does not require a knife; ready role data begins the peek inside the round-start callback without waiting for a heartbeat.")
 
 start = source.index('\t\tlocal function resolvePeekTarget(arg)')
-end = source.index('\t\tlocal function commandFling(target)', start)
+end = source.index('\t\tlocal function commandFling(target, keepGoing)', start)
 helper = source[start:end]
 lua.execute("""
 game.Players=players

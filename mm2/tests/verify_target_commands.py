@@ -8,7 +8,7 @@ def section(start, end):
     a = source.index(start)
     return source[a:source.index(end, a)]
 knife = section("\tlocal lastKillAll =", "\tlocal autoHunt = false")
-shot = section("\tlocal lastShoot =", "\tlocal lastGrab =")
+shot = section("\tlocal lastShoot =", "\tlocal autoGunGate =")
 for code in (knife, shot):
     ast.parse(code)
 lua = LuaRuntime()
@@ -87,6 +87,11 @@ onWait=function() target.Character=O('Model','Respawn',workspace);onWait=nil end
 onShootClick(true,target)
 assert(#shoot.calls==1 and char.CFrame.Position.X==10 and not teleportShotBusy)
 target.Character=original
+clock=clock+1
+local keepShooting=true
+onWait=function() keepShooting=false;onWait=nil end
+onShootClick(true,target,function() return keepShooting end)
+assert(#shoot.calls==1 and char.CFrame.Position.X==10 and not teleportShotBusy)
 """)
 
 dispatch = section("function AineRuntime.attachPrivateCommands", "function AineRuntime.clone")
@@ -112,7 +117,7 @@ assert(not c.receive(20,'shoot','RBXWhisper:10_20','4'))
 assert(not c.receive(99,'k selected','RBXWhisper:10_99','5'))
 assert(not c.receive(20,'shoot selected','RBXGeneral','6'))
 """)
-helper = section('\t\tlocal function resolveAttackTarget(arg)', '\t\tlocal function commandFling(target)')
+helper = section('\t\tlocal function resolveAttackTarget(arg)', '\t\tlocal function commandFling(target, keepGoing)')
 lua.execute("""
 local function resolveCommandTarget(arg) if arg=='selected' then return arg end end
 """ + helper + """

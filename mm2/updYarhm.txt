@@ -507,7 +507,124 @@ function AineRuntime.createHackerList()
 			end
 		end
 	end
-	AineRuntime.onClose(function() table.clear(entries); table.clear(order) end)
+	function state.count() return #order end
+	function state.clear() table.clear(entries); table.clear(order) end
+	AineRuntime.onClose(state.clear)
+	return state
+end
+function AineRuntime.createTargetAutomation(hackerList, options)
+	local annoyList = AineRuntime.createHackerList()
+	local state = {protect = false, looping = false, busy = false, nextAction = 0}
+	local players = game:GetService("Players")
+	local function allowed(player, list)
+		return player and player ~= players.LocalPlayer and player.Parent == players
+			and list.contains(player) and not AineRuntime.isProtectedPlayer(player) and options.alive(player)
+	end
+	local function stowKnife()
+		if state.killTarget then pcall(options.unequip); state.killTarget = nil end
+	end
+	function state.add(target)
+		local added = annoyList.add(target)
+		state.looping = true
+		return added
+	end
+	function state.remove(query)
+		if not query or query == "" then
+			state.looping = false; annoyList.clear(); state.lastAnnoy = nil
+			return "Annoy loop stopped."
+		end
+		local name = annoyList.remove(query)
+		if annoyList.count() == 0 then state.looping = false; state.lastAnnoy = nil end
+		return "Annoy removed: @" .. name
+	end
+	function state.describe() return annoyList.describe():gsub("Hacker list", "Annoy list") end
+	function state.toggleProtect()
+		state.protect = not state.protect
+		state.nextAction = 0
+		if state.protect then options.prepare() else stowKnife() end
+		return state.protect
+	end
+	local function protectionNeeded()
+		if not state.protect or not options.inRound(players.LocalPlayer) then return false end
+		if options.isMurderer() then
+			for _, target in ipairs(hackerList.targets()) do if options.inRound(target) then return true end end
+			return false
+		end
+		local murderer = options.murderer()
+		return allowed(murderer, hackerList) and options.inRound(murderer)
+	end
+	local function run(action, delay)
+		state.busy = true
+		AineRuntime.spawn(function()
+			local ok, err = pcall(action)
+			state.busy = false
+			state.nextAction = os.clock() + (ok and delay or 2)
+			if not ok and not AineRuntime.closed then options.notice("Target automation: " .. tostring(err)) end
+		end)
+	end
+	local function protect()
+		local lp = players.LocalPlayer
+		if not protectionNeeded() then return false end
+		if options.isMurderer() then
+			local target = state.killTarget
+			if not allowed(target, hackerList) or not options.inRound(target) then target = nil end
+			if not target then
+				for _, candidate in ipairs(hackerList.targets()) do
+					if options.inRound(candidate) then target = candidate; break end
+				end
+			end
+			if target and options.hasTool("Knife") then
+				state.killTarget = target
+				run(function()
+					if state.protect and allowed(target, hackerList) and options.inRound(lp) and options.isMurderer() then options.kill(target) end
+				end, 0.6)
+			end
+			return true
+		end
+		local murderer = options.murderer()
+		local character = lp.Character
+		local function valid()
+			return not AineRuntime.closed and state.protect and lp.Character == character and options.inRound(lp)
+				and allowed(murderer, hackerList) and options.inRound(murderer) and options.murderer() == murderer
+		end
+		if options.hasTool("Gun") then
+			run(function() if valid() then options.shoot(murderer, valid) end end, 0.5)
+		elseif options.role(lp) == "Innocent" then
+			if options.hasDrop() then
+				run(function() if valid() then options.grab(valid) end end, 0.2)
+			else
+				local holder = options.holder()
+				if holder and holder ~= lp and holder ~= murderer and options.inRound(holder) and not AineRuntime.isProtectedPlayer(holder) then
+					run(function() if valid() then options.fling(holder, valid) end end, 0.4)
+				end
+			end
+		end
+		return true
+	end
+	local function update()
+		if state.killTarget and (not state.protect or not allowed(state.killTarget, hackerList)
+			or not options.inRound(state.killTarget) or not options.isMurderer()) then stowKnife() end
+		if state.busy or AineRuntime.closed or os.clock() < state.nextAction or options.busy() or not options.alive(players.LocalPlayer) then return end
+		if protect() or not state.looping then return end
+		local targets = annoyList.targets()
+		if #targets == 0 then return end
+		local nextIndex = 1
+		for index, target in ipairs(targets) do
+			if target.UserId == state.lastAnnoy then nextIndex = index % #targets + 1; break end
+		end
+		local target = targets[nextIndex]
+		state.lastAnnoy = target.UserId
+		local function valid()
+			return not AineRuntime.closed and state.looping and allowed(target, annoyList)
+				and options.alive(players.LocalPlayer) and not protectionNeeded()
+		end
+		run(function() if valid() then options.fling(target, valid) end end, 0.2)
+	end
+	AineRuntime.connect(game:GetService("RunService").Heartbeat, function()
+		local ok, err = pcall(update)
+		if not ok then state.nextAction = os.clock() + 2; options.notice("Target automation: " .. tostring(err)) end
+	end)
+	AineRuntime.onClose(function() state.protect = false; state.looping = false; annoyList.clear(); stowKnife() end)
 	return state
 end
 function AineRuntime.huntKnifeAttack(knife, character, root, target)
@@ -941,6 +1058,7 @@ function AineRuntime.createChatRelay()
 end
 function AineRuntime.attachPrivateCommands(handlers)
 	local control = {busy = false, seen = {}, admins = {}, denied = {}, history = {}, relay = {}, public = false, all = false}
+	AineRuntime.privateCommandState = control
 	local players = game:GetService("Players")
 	local function feedback(message) if handlers.notice then handlers.notice(message) end end
 	function control.receive(senderId, text, channel, messageId)
@@ -1025,13 +1143,13 @@ function AineRuntime.attachPrivateCommands(handlers)
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
 		local viewing = command == "peek" or command == "spectate" or command == "unspectate"
-			or command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt" or command == "hl"
+			or command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt" or command == "hl" or command == "annoy" or command == "unannoy"
 		local management = command == "pub" or command == "admin" or command == "unadmin"
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
 			or ((command == "k" or command == "shoot" or command == "follow") and arg ~= "")
-			or command == "hunt" or command == "hl"
+			or command == "hunt" or command == "hl" or command == "annoy" or command == "unannoy"
 			or ((command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt") and arg == "")
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
 			or command == "peek" or command == "spectate"
@@ -6443,9 +6561,9 @@ local function XEEC_routine() -- Routine: StarterGui.YARHM.Murder Mystery 2
 		return nearestPlayer
 	end
 	
-	function miniFling(playerToFling)
+	function miniFling(playerToFling, keepGoing)
 		if not playerToFling or playerToFling == game.Players.LocalPlayer or AineRuntime.isProtectedPlayer(playerToFling) then return end
-		local a=game.Players.LocalPlayer;local b=a:GetMouse()local c={playerToFling}local d=game:GetService("Players")local e=d.LocalPlayer;local f=false;local g=function(h)local i=e.Character;local j=i and i:FindFirstChildOfClass("Humanoid")local k=j and j.RootPart;local l=h.Character;local m;local n;local o;local p;local q;if l:FindFirstChildOfClass("Humanoid")then m=l:FindFirstChildOfClass("Humanoid")end;if m and m.RootPart then n=m.RootPart end;if l:FindFirstChild("Head")then o=l.Head end;if l:FindFirstChildOfClass("Accessory")then p=l:FindFirstChildOfClass("Accessory")end;if p and p:FindFirstChild("Handle")then q=p.Handle end;if i and j and k then if k.Velocity.Magnitude<50 then getgenv().OldPos=k.CFrame end;if m and m.Sit and not f then end;if o then if o.Velocity.Magnitude>500 then fu.dialog("Player flung","Player is already flung. Fling again?",{"Fling again","No"})if fu.waitfordialog()=="No"then return fu.closedialog()end;fu.closedialog()end elseif not o and q then if q.Velocity.Magnitude>500 then fu.dialog("Player flung","Player is already flung. Fling again?",{"Fling again","No"})if fu.waitfordialog()=="No"then return fu.closedialog()end;fu.closedialog()end end;if o then workspace.CurrentCamera.CameraSubject=o elseif not o and q then workspace.CurrentCamera.CameraSubject=q elseif m and n then workspace.CurrentCamera.CameraSubject=m end;if not l:FindFirstChildWhichIsA("BasePart")then return end;local r=function(s,t,u)k.CFrame=CFrame.new(s.Position)*t*u;i:SetPrimaryPartCFrame(CFrame.new(s.Position)*t*u)k.Velocity=Vector3.new(9e7,9e7*10,9e7)k.RotVelocity=Vector3.new(9e8,9e8,9e8)end;local v=function(s)local w=2;local x=tick()local y=0;repeat if k and m then if s.Velocity.Magnitude<50 then y=y+100;r(s,CFrame.new(0,1.5,0)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,-1.5,0)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(2.25,1.5,-2.25)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(-2.25,-1.5,2.25)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,1.5,0)+m.MoveDirection,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,-1.5,0)+m.MoveDirection,CFrame.Angles(math.rad(y),0,0))task.wait()else r(s,CFrame.new(0,1.5,m.WalkSpeed),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,-m.WalkSpeed),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,1.5,m.WalkSpeed),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,1.5,n.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,-n.Velocity.Magnitude/1.25),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,1.5,n.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(-90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))task.wait()end else break end until s.Velocity.Magnitude>500 or s.Parent~=h.Character or h.Parent~=d or h.Character~=l or m.Sit or j.Health<=0 or tick()>x+w end;workspace.FallenPartsDestroyHeight=0/0;local z=Instance.new("BodyVelocity")z.Name="EpixVel"z.Parent=k;z.Velocity=Vector3.new(9e8,9e8,9e8)z.MaxForce=Vector3.new(1/0,1/0,1/0)j:SetStateEnabled(Enum.HumanoidStateType.Seated,false)if n and o then if(n.CFrame.p-o.CFrame.p).Magnitude>5 then v(o)else v(n)end elseif n and not o then v(n)elseif not n and o then v(o)elseif not n and not o and p and q then v(q)else fu.notification("Can't find a proper part of target player to fling.")end;z:Destroy()j:SetStateEnabled(Enum.HumanoidStateType.Seated,true)workspace.CurrentCamera.CameraSubject=j;repeat k.CFrame=getgenv().OldPos*CFrame.new(0,.5,0)i:SetPrimaryPartCFrame(getgenv().OldPos*CFrame.new(0,.5,0))j:ChangeState("GettingUp")table.foreach(i:GetChildren(),function(A,B)if B:IsA("BasePart")then B.Velocity,B.RotVelocity=Vector3.new(),Vector3.new()end end)task.wait()until(k.Position-getgenv().OldPos.p).Magnitude<25;workspace.FallenPartsDestroyHeight=getgenv().FPDH else fu.notification("No valid character of said target player. May have died.")end end;g(c[1])
+		local a=game.Players.LocalPlayer;local b=a:GetMouse()local c={playerToFling}local d=game:GetService("Players")local e=d.LocalPlayer;local f=false;local g=function(h)local i=e.Character;local j=i and i:FindFirstChildOfClass("Humanoid")local k=j and j.RootPart;local l=h.Character;local m;local n;local o;local p;local q;if l:FindFirstChildOfClass("Humanoid")then m=l:FindFirstChildOfClass("Humanoid")end;if m and m.RootPart then n=m.RootPart end;if l:FindFirstChild("Head")then o=l.Head end;if l:FindFirstChildOfClass("Accessory")then p=l:FindFirstChildOfClass("Accessory")end;if p and p:FindFirstChild("Handle")then q=p.Handle end;if i and j and k then if k.Velocity.Magnitude<50 then getgenv().OldPos=k.CFrame end;if m and m.Sit and not f then end;if o then if o.Velocity.Magnitude>500 and not keepGoing then fu.dialog("Player flung","Player is already flung. Fling again?",{"Fling again","No"})if fu.waitfordialog()=="No"then return fu.closedialog()end;fu.closedialog()end elseif not o and q then if q.Velocity.Magnitude>500 and not keepGoing then fu.dialog("Player flung","Player is already flung. Fling again?",{"Fling again","No"})if fu.waitfordialog()=="No"then return fu.closedialog()end;fu.closedialog()end end;if o then workspace.CurrentCamera.CameraSubject=o elseif not o and q then workspace.CurrentCamera.CameraSubject=q elseif m and n then workspace.CurrentCamera.CameraSubject=m end;if not l:FindFirstChildWhichIsA("BasePart")then return end;local r=function(s,t,u)k.CFrame=CFrame.new(s.Position)*t*u;i:SetPrimaryPartCFrame(CFrame.new(s.Position)*t*u)k.Velocity=Vector3.new(9e7,9e7*10,9e7)k.RotVelocity=Vector3.new(9e8,9e8,9e8)end;local v=function(s)local w=2;local x=tick()local y=0;repeat if k and m then if s.Velocity.Magnitude<50 then y=y+100;r(s,CFrame.new(0,1.5,0)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,-1.5,0)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(2.25,1.5,-2.25)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(-2.25,-1.5,2.25)+m.MoveDirection*s.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,1.5,0)+m.MoveDirection,CFrame.Angles(math.rad(y),0,0))task.wait()r(s,CFrame.new(0,-1.5,0)+m.MoveDirection,CFrame.Angles(math.rad(y),0,0))task.wait()else r(s,CFrame.new(0,1.5,m.WalkSpeed),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,-m.WalkSpeed),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,1.5,m.WalkSpeed),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,1.5,n.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,-n.Velocity.Magnitude/1.25),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,1.5,n.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(-90),0,0))task.wait()r(s,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))task.wait()end else break end until s.Velocity.Magnitude>500 or s.Parent~=h.Character or h.Parent~=d or h.Character~=l or m.Sit or j.Health<=0 or (keepGoing and not keepGoing()) or tick()>x+w end;workspace.FallenPartsDestroyHeight=0/0;local z=Instance.new("BodyVelocity")z.Name="EpixVel"z.Parent=k;z.Velocity=Vector3.new(9e8,9e8,9e8)z.MaxForce=Vector3.new(1/0,1/0,1/0)j:SetStateEnabled(Enum.HumanoidStateType.Seated,false)if n and o then if(n.CFrame.p-o.CFrame.p).Magnitude>5 then v(o)else v(n)end elseif n and not o then v(n)elseif not n and o then v(o)elseif not n and not o and p and q then v(q)else fu.notification("Can't find a proper part of target player to fling.")end;z:Destroy()j:SetStateEnabled(Enum.HumanoidStateType.Seated,true)workspace.CurrentCamera.CameraSubject=j;repeat k.CFrame=getgenv().OldPos*CFrame.new(0,.5,0)i:SetPrimaryPartCFrame(getgenv().OldPos*CFrame.new(0,.5,0))j:ChangeState("GettingUp")table.foreach(i:GetChildren(),function(A,B)if B:IsA("BasePart")then B.Velocity,B.RotVelocity=Vector3.new(),Vector3.new()end end)task.wait()until(k.Position-getgenv().OldPos.p).Magnitude<25;workspace.FallenPartsDestroyHeight=getgenv().FPDH else fu.notification("No valid character of said target player. May have died.")end end;g(c[1])
 	end
 	
 	local function getCoinContainer(map)
@@ -9640,7 +9758,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	-- Handlers
 	local lastShoot = 0
 	local teleportShotBusy = false
-	local function onShootClick(teleportShot, selectedTarget)
+	local function onShootClick(teleportShot, selectedTarget, continueShot)
+		if continueShot and not continueShot() then return end
 		if teleportShotBusy or tick() - lastShoot < 0.25 then return end
 		lastShoot = tick()
 		releaseFarm(true)
@@ -9766,7 +9885,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			hoverConnection = AineRuntime.connect(rs2.Heartbeat, follow)
 			task.delay(0.75, stopHover)
 			task.wait(0.12)
-			if cleanedUp or lp.Character ~= char or not root.Parent or not murdHRP.Parent
+			if cleanedUp or (continueShot and not continueShot()) or lp.Character ~= char or not root.Parent or not murdHRP.Parent
 				or (selectedTarget and (murderer.Parent ~= game.Players or murderer.Character ~= targetCharacter
 					or AineRuntime.isProtectedPlayer(murderer))) then stopHover(); return end
 		end
@@ -9875,7 +9994,8 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		end
 	end
 
-	local function flingTarget(target, aliveOnly)
+	local function flingTarget(target, aliveOnly, keepGoing)
+		if keepGoing and not keepGoing() then return end
 		if not target or target == game.Players.LocalPlayer or AineRuntime.isProtectedPlayer(target) then return end
 		if aliveOnly then
 			local isAlive = getgenv and getgenv().YARHM_isAliveInRound
@@ -9886,7 +10006,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if not humanoid or humanoid.Health <= 0 or not root or root.AssemblyLinearVelocity.Magnitude > 500 then return end
 		local fling = getgenv and getgenv().YARHM_miniFling
-		if fling then fling(target) else getNotify()("Fling helper unavailable.") end
+		if fling then fling(target, keepGoing) else getNotify()("Fling helper unavailable.") end
 	end
 
 	local function runFling(sheriff, everyone)
@@ -10685,14 +10805,60 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			if not target then error("No matching attack target.") end
 			return target
 		end
-		local function commandFling(target)
+		local function commandFling(target, keepGoing)
 			if not target or target == game.Players.LocalPlayer or AineRuntime.isProtectedPlayer(target) then return end
 			if flingBusy or autoGrabBusy or farmCombat.busy or teleportShotBusy then error("Another action is busy; retry the command.") end
 			flingBusy = true
-			local ok, err = pcall(function() releaseFarm(true); flingTarget(target) end)
+			local continueFling
+			if keepGoing then
+				continueFling = function() local ok, result = pcall(keepGoing); return ok and result end
+			end
+			local ok, err = pcall(function() releaseFarm(true); flingTarget(target, nil, continueFling) end)
 			flingBusy = false
 			if not ok then error(err) end
 		end
+		local targetAutomation = AineRuntime.createTargetAutomation(hackerList, {
+			alive = function(player)
+				local h = player and player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				return player and player.Parent == game.Players and h and h.Health > 0
+			end,
+			inRound = function(player) local f = getgenv().YARHM_isAliveInRound; return not farmRoundEnded and f and f(player) end,
+			isMurderer = function() return findRole("Knife", "YARHM_findMurderer") == game.Players.LocalPlayer end,
+			murderer = function() return findRole("Knife", "YARHM_findMurderer") end,
+			holder = function() return findRole("Gun", "YARHM_findSheriff") end,
+			role = function(player) local f = getgenv().YARHM_playerRole; return f and f(player) end,
+			hasTool = farmHasTool,
+			hasDrop = function() return workspace:FindFirstChild("GunDrop", true) ~= nil end,
+			busy = function()
+				local commands = AineRuntime.privateCommandState
+				return (commands and commands.busy) or teleportShotBusy or flingBusy or autoGrabBusy or farmCombat.busy
+			end,
+			prepare = function()
+				knifeHunter.stop(); followCamera.unfollow()
+				autoHunt = false; updateAutoGunButton()
+				if farmEnabled then setFarmEnabled(false) end
+				releaseFarm(true)
+				if flyUtility:IsFlying() then flyUtility:Stop(); updateFlySwitch(false) end
+				if not antiFlingActive then setAntiFlingState(true) end
+			end,
+			fling = commandFling,
+			grab = function(valid)
+				if not valid() then return end
+				autoGrabBusy = true
+				local ok, err = pcall(onGrabGunClick, true, valid)
+				task.wait(0.35)
+				autoGrabBusy = false
+				if not ok then error(err) end
+			end,
+			shoot = function(target, valid) onShootClick(true, target, valid) end,
+			kill = runKnifeKill,
+			unequip = function()
+				local c = game.Players.LocalPlayer.Character
+				local h = c and c:FindFirstChildOfClass("Humanoid")
+				if h and c:FindFirstChild("Knife") then h:UnequipTools() end
+			end,
+			notice = function(message) getNotify()(message) end,
+		})
 		local function runListedTargets(arg, action, pause)
 			if arg ~= "-hl" then action(resolveAttackTarget(arg)); return end
 			knifeHunter.stop()
@@ -10829,14 +10995,31 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			farm = function(arg) setFarmEnabled(true, arg == "-k") end,
 			lobby = function() teleportToSpawns(true) end,
 			hide = function(arg) if arg == "gun" then hideWithGun() else teleportToSpawns(true) end end,
+			annoy = function(arg)
+				if arg == "" then getNotify()(targetAutomation.describe()); return end
+				local flag, query = arg:match("^(%S+)%s*(.-)$")
+				if flag == "-r" or flag == "-remove" then
+					if query == "" then error("Use annoy -r <player>.") end
+					getNotify()(targetAutomation.remove(query))
+				else
+					local target = resolveAttackTarget(arg)
+					targetAutomation.add(target)
+					getNotify()("Annoy loop added: @" .. target.Name)
+				end
+			end,
+			unannoy = function(arg) getNotify()(targetAutomation.remove(arg)) end,
 			hl = function(arg)
 				if arg == "" then getNotify()(hackerList.describe()); return end
 				local flag, query = arg:match("^(%S+)%s*(.-)$")
-				if flag == "-r" or flag == "-remove" then
+				if flag == "-p" or flag == "-protect" then
+					if query ~= "" then error("Use hl -p to toggle protection.") end
+					getNotify()(targetAutomation.toggleProtect() and "Hacker-list protection ON." or "Hacker-list protection OFF.")
+				elseif flag == "-r" or flag == "-remove" then
 					getNotify()("Hacker list removed: @" .. hackerList.remove(query))
 				else
 					local player = resolveCommandTarget(arg, true)
 					local added = hackerList.add(player)
+					if added and not antiFlingActive then setAntiFlingState(true) end
 					getNotify()((added and "Hacker list added: @" or "Already in hacker list: @") .. player.Name)
 				end
 			end,
