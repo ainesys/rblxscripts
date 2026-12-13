@@ -395,6 +395,81 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, isBusy)
+	local players = game:GetService("Players")
+	local runService = game:GetService("RunService")
+	local state = {auto = false, nextWalk = 0}
+	local binding = "YARHMFollowCamera"
+	local function body(player)
+		local character = player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and root then return humanoid, root, character end
+	end
+	local function stopWalking()
+		if state.walkHumanoid then
+			pcall(function() state.walkHumanoid:Move(Vector3.zero, false) end)
+			state.walkHumanoid = nil
+		end
+	end
+	function state.unfollow()
+		state.target = nil
+		stopWalking()
+	end
+	function state.follow(target)
+		if not target or target == players.LocalPlayer or target.Parent ~= players then error("Follow target is unavailable.") end
+		if not body(players.LocalPlayer) or not isAlive(players.LocalPlayer) then error("You must be alive to follow.") end
+		state.unfollow()
+		spectator.stop()
+		state.target, state.character = target, players.LocalPlayer.Character
+		state.nextWalk = 0
+	end
+	function state.toggleAuto()
+		state.auto = not state.auto
+		return state.auto
+	end
+	function state.unauto() state.auto = false end
+	local function update()
+		if AineRuntime.closed then state.unfollow(); return end
+		local lp = players.LocalPlayer
+		local humanoid, root = body(lp)
+		if not humanoid or not isAlive(lp) then state.unfollow(); return end
+		if state.target and (state.target.Parent ~= players or state.character ~= lp.Character) then state.unfollow() end
+		if isBusy and isBusy() then stopWalking(); return end
+		local target = state.target
+		if not target and state.auto then
+			local ok, resolved = pcall(resolveAutoTarget)
+			if ok then target = resolved end
+		end
+		if not target or target == lp or target.Parent ~= players then stopWalking(); return end
+		local targetHumanoid, targetRoot, targetCharacter = body(target)
+		if not targetHumanoid or not isAlive(target) then stopWalking(); return end
+		if state.target then
+			local distance = (targetRoot.Position - root.Position).Magnitude
+			if distance > 4 then
+				if os.clock() >= state.nextWalk then
+					state.nextWalk = os.clock() + 0.1
+					state.walkHumanoid = humanoid
+					humanoid:MoveTo(targetRoot.Position)
+				end
+			else stopWalking() end
+		end
+		if spectator.target then return end
+		local camera = workspace.CurrentCamera
+		local head = targetCharacter:FindFirstChild("Head")
+		local focus = head and head.Position or targetRoot.Position
+		if camera and (focus - camera.CFrame.Position).Magnitude > 0.01 then
+			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, focus)
+		end
+	end
+	runService:BindToRenderStep(binding, Enum.RenderPriority.Camera.Value + 1, update)
+	AineRuntime.onClose(function()
+		state.auto = false
+		state.unfollow()
+		runService:UnbindFromRenderStep(binding)
+	end)
+	return state
+end
 function AineRuntime.attachRoundPeek(spectator, gameplay, findMurderer)
 	if not gameplay then return end
 	local startEvent = gameplay:FindFirstChild("RoundStart")
@@ -579,11 +654,13 @@ function AineRuntime.attachPrivateCommands(handlers)
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
 		local viewing = command == "peek" or command == "spectate" or command == "unspectate"
+			or command == "auto" or command == "unauto" or command == "unfollow"
 		local management = command == "pub" or command == "admin" or command == "unadmin"
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
-			or ((command == "k" or command == "shoot") and arg ~= "")
+			or ((command == "k" or command == "shoot" or command == "follow") and arg ~= "")
+			or ((command == "auto" or command == "unauto" or command == "unfollow") and arg == "")
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
 			or command == "peek" or command == "spectate"
 			or (command == "unspectate" and arg == "")
@@ -10161,6 +10238,16 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	do
 		local spectator = AineRuntime.createSpectator()
 		local chatRelay = AineRuntime.createChatRelay()
+		local followCamera = AineRuntime.createFollowCamera(function()
+			local murderer = findRole("Knife", "YARHM_findMurderer")
+			if murderer == game.Players.LocalPlayer then return findRole("Gun", "YARHM_findSheriff") end
+			return murderer
+		end, function(player)
+			local alive = getgenv and getgenv().YARHM_isAliveInRound
+			return alive and alive(player)
+		end, spectator, function()
+			return teleportShotBusy or flingBusy or autoGrabBusy or farmCombat.busy
+		end)
 		AineRuntime.attachRoundPeek(spectator, gameplay, function()
 			return findRole("Knife", "YARHM_findMurderer")
 		end)
@@ -10336,6 +10423,15 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			peek = function(arg) spectator.start(resolvePeekTarget(arg), 1.5) end,
 			spectate = function(arg) spectator.start(resolveCommandTarget(arg == "" and "-m" or arg, true)) end,
 			unspectate = spectator.stop,
+			follow = function(arg)
+				followCamera.follow(resolveCommandTarget(arg, true))
+				if farmEnabled then setFarmEnabled(false) end
+				releaseFarm(true)
+				if flyUtility:IsFlying() then flyUtility:Stop(); updateFlySwitch(false) end
+			end,
+			unfollow = followCamera.unfollow,
+			auto = function() getNotify()(followCamera.toggleAuto() and "Auto camera ON." or "Auto camera OFF.") end,
+			unauto = followCamera.unauto,
 			error = function(message) getNotify()("Private command: " .. message:gsub("^.-:%d+:%s*", "")) end,
 		})
 	end

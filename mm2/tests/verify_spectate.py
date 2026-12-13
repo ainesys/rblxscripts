@@ -83,7 +83,7 @@ assert(not c.receive(20,'uns bob','RBXWhisper:10_20','extra'))
 print("PASS: timed peek, persistent spectate, stale timer cancellation, target respawn/departure, camera replacement, local respawn, cleanup, invalid targets, all aliases, authorization and stop while another command is busy.")
 
 start = source.index('\t\t\tpeek = function(arg)')
-end = source.index('\t\t\terror = function(message)', start)
+end = source.index('\t\t\tfollow = function(arg)', start)
 handlers = source[start:end]
 lua.execute("""
 local queries={};local starts={}
