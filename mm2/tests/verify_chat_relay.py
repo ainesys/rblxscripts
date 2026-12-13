@@ -93,6 +93,31 @@ assert(receive('priv exa','missing-body') and #errors==1)
 assert(receive('chat','toggle-off') and not c.relay[20])
 assert(not receive('No longer echoed','disabled'))
 assert(receive('chat','toggle-on-again'))
+players.LocalPlayer.Name='ScriptAccount'
+local greeting=AineRuntime.attachPrivateCommands({ready=relay.public})
+local function greet(text,id,sender,channel)
+ return greeting.receive(sender or 20,text,channel or 'RBXGeneral',id)
+end
+relay.priv(recipient,'Keep private mode')
+local recipientBefore=relay.recipient
+local inputBefore=input.TargetTextChannel
+local privateCount=#privateMessages
+local publicCount=#publicMessages
+greeting.busy=true
+assert(not greeting.public)
+assert(greet('Hey @SCRIPTACCOUNT!','mention'))
+assert(publicMessages[#publicMessages]=='ScriptAccount ready at your service!!!')
+assert(relay.recipient==recipientBefore and input.TargetTextChannel==inputBefore and #privateMessages==privateCount)
+assert(not greet('Hey @SCRIPTACCOUNT!','mention') and #publicMessages==publicCount+1)
+assert(not greet('ScriptAccountExtra','substring'))
+assert(not greet('ScriptAccount','unauthorized',99))
+assert(not greet('ScriptAccount','self',10))
+assert(not greet('ScriptAccount','whisper',20,'RBXWhisper:10_20'))
+assert(greet('scriptaccount','plain'))
+greeting.admins[30]=true
+assert(greet('ScriptAccount','admin',30))
+greeting.denied[30]=true
+assert(not greet('ScriptAccount','revoked',30))
 for _,fn in ipairs(cleanups) do fn() end
 assert(not c.relay[20])
 """)

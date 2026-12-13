@@ -672,6 +672,10 @@ function AineRuntime.createChatRelay()
 		state.recipient = nil
 		selectChannel(general())
 	end
+	function state.public(message)
+		if AineRuntime.closed then return end
+		general():SendAsync(message)
+	end
 	function state.send(message)
 		if AineRuntime.closed then return end
 		local channel
@@ -724,6 +728,24 @@ function AineRuntime.attachPrivateCommands(handlers)
 		first, second = tonumber(first), tonumber(second)
 		local whisper = (first == senderId and second == lp.UserId) or (second == senderId and first == lp.UserId)
 		if type(text) ~= "string" then return false end
+		if channel == "RBXGeneral" and type(lp.Name) == "string" and handlers.ready then
+			local mentioned = false
+			for word in text:gmatch("[%w_]+") do
+				if word:lower() == lp.Name:lower() then mentioned = true; break end
+			end
+			if mentioned then
+				local now = os.clock()
+				for id, timestamp in pairs(control.seen) do if now - timestamp > 5 then control.seen[id] = nil end end
+				local key = tostring(senderId) .. ":" .. (messageId and messageId ~= "" and messageId or text)
+				if control.seen[key] then return false end
+				control.seen[key] = now
+				AineRuntime.spawn(function()
+					local ok, err = pcall(handlers.ready, lp.Name .. " ready at your service!!!")
+					if not ok and handlers.error then handlers.error(tostring(err)) end
+				end)
+				return true
+			end
+		end
 		local originalText = text:match("^%s*(.-)%s*$")
 		text = originalText:lower():gsub("%s+", " ")
 		local request = text
@@ -10520,6 +10542,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			resolveAdmin = function(arg) return resolveCommandTarget(arg, true) end,
 			notice = function(message) getNotify()(message) end,
 			chat = chatRelay.send,
+			ready = chatRelay.public,
 			priv = function(prefix, message) chatRelay.priv(resolveCommandTarget(prefix, true), message) end,
 			unpriv = chatRelay.unpriv,
 			wl = function(arg)
