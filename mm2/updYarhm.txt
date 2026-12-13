@@ -395,6 +395,70 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.createHackerList()
+	local players = game:GetService("Players")
+	local entries, order = {}, {}
+	local state = {}
+	function state.contains(player) return player and entries[player.UserId] ~= nil end
+	local function eligible(player)
+		local character = player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		return state.contains(player) and player.Parent == players and player ~= players.LocalPlayer
+			and not AineRuntime.isProtectedPlayer(player) and humanoid and humanoid.Health > 0
+			and character:FindFirstChild("HumanoidRootPart") ~= nil
+	end
+	function state.add(player)
+		if not player or player == players.LocalPlayer or player.Parent ~= players then error("Choose another player in this server.") end
+		if AineRuntime.isProtectedPlayer(player) then error("Protected players cannot be added to the hacker list.") end
+		if entries[player.UserId] then return false end
+		entries[player.UserId] = {name = player.Name, display = player.DisplayName}
+		order[#order + 1] = player.UserId
+		return true
+	end
+	function state.remove(query)
+		query = tostring(query or ""):lower():gsub("^@", "")
+		if query == "" then error("Use hl -r <player>.") end
+		local matches = {}
+		for _, id in ipairs(order) do
+			local entry = entries[id]
+			local name, display = entry.name:lower(), entry.display:lower()
+			if name == query then matches = {id}; break end
+			if name:sub(1, #query) == query or display:sub(1, #query) == query then matches[#matches + 1] = id end
+		end
+		if #matches ~= 1 then error(#matches == 0 and "No matching player in the hacker list." or "Multiple list members match; use more of the username.") end
+		local id, removed = matches[1], entries[matches[1]]
+		entries[id] = nil
+		for index, value in ipairs(order) do if value == id then table.remove(order, index); break end end
+		return removed.name
+	end
+	function state.describe()
+		local names = {}
+		for _, id in ipairs(order) do names[#names + 1] = "@" .. entries[id].name end
+		return #names == 0 and "Hacker list is empty." or ("Hacker list: " .. table.concat(names, ", "))
+	end
+	function state.targets()
+		local targets = {}
+		for _, id in ipairs(order) do
+			local player = players:GetPlayerByUserId(id)
+			if eligible(player) then targets[#targets + 1] = player end
+		end
+		return targets
+	end
+	function state.each(action, pause, shouldContinue, onError)
+		local targets = state.targets()
+		if #targets == 0 then error("No living, available targets in the hacker list.") end
+		for index, player in ipairs(targets) do
+			if AineRuntime.closed or (shouldContinue and not shouldContinue()) then break end
+			if eligible(player) then
+				local ok, err = pcall(action, player)
+				if not ok and onError then onError(player, tostring(err)) end
+				if index < #targets then NativeTask.wait(pause or 0) end
+			end
+		end
+	end
+	AineRuntime.onClose(function() table.clear(entries); table.clear(order) end)
+	return state
+end
 function AineRuntime.huntKnifeAttack(knife, character, root, target)
 	if knife.Enabled == false then return nil end
 	local targetCharacter = target.Character
@@ -909,13 +973,13 @@ function AineRuntime.attachPrivateCommands(handlers)
 		if command == "fl" then command = "f" end
 		if command == "f" and arg ~= "-inno" then command = "fling" end
 		local viewing = command == "peek" or command == "spectate" or command == "unspectate"
-			or command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt"
+			or command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt" or command == "hl"
 		local management = command == "pub" or command == "admin" or command == "unadmin"
 		if management then
 			if not isOwner or (command == "pub" and arg ~= "") or (command ~= "pub" and arg == "") then return false end
 		elseif not ((command == "ka" and arg == "") or (command == "gun" and (arg == "" or arg == "-k"))
 			or ((command == "k" or command == "shoot" or command == "follow") and arg ~= "")
-			or command == "hunt"
+			or command == "hunt" or command == "hl"
 			or ((command == "auto" or command == "unauto" or command == "unfollow" or command == "unhunt") and arg == "")
 			or (command == "fling" and arg ~= "") or command == "tp" or (command == "pass" and arg ~= "")
 			or command == "peek" or command == "spectate"
@@ -10494,6 +10558,7 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 	do
 		local spectator = AineRuntime.createSpectator()
 		local chatRelay = AineRuntime.createChatRelay()
+		local hackerList = AineRuntime.createHackerList()
 		local followCamera = AineRuntime.createFollowCamera(function()
 			local murderer = findRole("Knife", "YARHM_findMurderer")
 			if murderer == game.Players.LocalPlayer then return findRole("Gun", "YARHM_findSheriff") end
@@ -10562,6 +10627,15 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			local ok, err = pcall(function() releaseFarm(true); flingTarget(target) end)
 			flingBusy = false
 			if not ok then error(err) end
+		end
+		local function runListedTargets(arg, action, pause)
+			if arg ~= "-hl" then action(resolveAttackTarget(arg)); return end
+			knifeHunter.stop()
+			hackerList.each(action, pause, function()
+				local character = game.Players.LocalPlayer.Character
+				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				return humanoid and humanoid.Health > 0
+			end, function(player, message) getNotify()("Hacker list @" .. player.Name .. ": " .. message) end)
 		end
 		local function passAfterPickup()
 			local ready, reason = passGun.recipientReady(passGun.target())
@@ -10690,11 +10764,29 @@ local function AIIGMH_routine() -- Routine: StarterGui.YARHM.Menu.CloseArea.Clos
 			farm = function(arg) setFarmEnabled(true, arg == "-k") end,
 			lobby = function() teleportToSpawns(true) end,
 			hide = function(arg) if arg == "gun" then hideWithGun() else teleportToSpawns(true) end end,
+			hl = function(arg)
+				if arg == "" then getNotify()(hackerList.describe()); return end
+				local flag, query = arg:match("^(%S+)%s*(.-)$")
+				if flag == "-r" or flag == "-remove" then
+					getNotify()("Hacker list removed: @" .. hackerList.remove(query))
+				else
+					local player = resolveCommandTarget(arg, true)
+					local added = hackerList.add(player)
+					getNotify()((added and "Hacker list added: @" or "Already in hacker list: @") .. player.Name)
+				end
+			end,
 			ka = function() onKillAllClick() end,
-			k = function(arg) runKnifeKill(resolveAttackTarget(arg)) end,
-			shoot = function(arg) onShootClick(true, resolveAttackTarget(arg)) end,
+			k = function(arg)
+				if arg == "-hl" then
+					if findRole("Knife", "YARHM_findMurderer") ~= game.Players.LocalPlayer then error("You must be murderer to use k -hl.") end
+					local remaining = 0.5 - (tick() - lastKillAll)
+					if remaining > 0 then task.wait(remaining) end
+				end
+				runListedTargets(arg, runKnifeKill, 0.55)
+			end,
+			shoot = function(arg) runListedTargets(arg, function(target) onShootClick(true, target) end, 0.35) end,
 			gun = function(arg) if arg == "-k" then passAfterPickup() else passGun.run(false) end end,
-			fling = function(arg) commandFling(resolveCommandTarget(arg)) end,
+			fling = function(arg) runListedTargets(arg, commandFling, 0.1) end,
 			pass = function(arg) passGun.run(false, resolveCommandTarget(arg, true)) end,
 			tp = teleportCommand,
 			peek = function(arg) spectator.start(resolvePeekTarget(arg), 1.5) end,
