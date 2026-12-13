@@ -46,7 +46,10 @@ workspace={CurrentCamera={CFrame={Position=V(-10,5,0)},CameraType='Custom',Camer
 game={GetService=function(_,name) return name=='Players' and players or runService end}
 local clock=0;os.clock=function() return clock end
 local cleanup
-AineRuntime={onClose=function(fn) cleanup=fn end}
+local routeReady=true;local routeStops=0
+AineRuntime={onClose=function(fn) cleanup=fn end,createFollowNavigator=function()
+ return {stop=function() routeStops=routeStops+1 end,step=function(_,_,targetRoot) if routeReady then return targetRoot.Position end end}
+end}
 local spectator={}
 function spectator.stop() spectator.target=nil end
 """+code+"""
@@ -56,7 +59,10 @@ end,function(who) return alive and not blocked[who] end,spectator,function() ret
 local camera=workspace.CurrentCamera
 local position=camera.CFrame.Position
 local rootFrame=root.CFrame
-controller.follow(target);runService.update()
+controller.follow(target)
+local beforeWait=routeStops
+routeReady=false;runService.update();assert(routeStops==beforeWait and #hum.moves==0)
+routeReady=true;runService.update()
 assert(hum.moves[1]==targetRoot.Position and camera.CFrame.direction.X==20)
 assert(camera.CFrame.Position==position and camera.CameraSubject==hum and camera.CameraType=='Custom')
 assert(root.CFrame==rootFrame and hum.AutoRotate==true)

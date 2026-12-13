@@ -395,10 +395,102 @@ function AineRuntime.createSpectator()
 	AineRuntime.onClose(state.stop)
 	return state
 end
+function AineRuntime.createFollowNavigator()
+	local service = game:GetService("PathfindingService")
+	local state = {generation = 0, nextPlan = 0}
+	local function clearRoute()
+		if state.blocked then state.blocked:Disconnect(); state.blocked = nil end
+		if state.path then state.path:Destroy(); state.path = nil end
+		state.waypoints, state.index, state.jumpedIndex = nil, nil, nil
+	end
+	function state.stop()
+		state.generation = state.generation + 1
+		state.job, state.root, state.targetRoot = nil, nil, nil
+		state.progressPosition, state.goal = nil, nil
+		state.nextPlan = 0
+		clearRoute()
+	end
+	local function plan(root, targetRoot)
+		local job = {}
+		state.job = job
+		state.nextPlan = os.clock() + 0.5
+		local generation, origin, goal = state.generation, root.Position, targetRoot.Position
+		AineRuntime.spawn(function()
+			local path
+			local ok, waypoints = pcall(function()
+				path = service:CreatePath({AgentRadius = 2, AgentHeight = 5,
+					AgentCanJump = true, AgentCanClimb = true, WaypointSpacing = 3})
+				path:ComputeAsync(origin, goal)
+				if path.Status == Enum.PathStatus.Success then return path:GetWaypoints() end
+			end)
+			if AineRuntime.closed or state.generation ~= generation or state.job ~= job then
+				if path then path:Destroy() end
+				return
+			end
+			state.job = nil
+			clearRoute()
+			if not ok or not waypoints or #waypoints < 2 then
+				if path then path:Destroy() end
+				state.nextPlan = os.clock() + 1
+				return
+			end
+			state.path, state.waypoints, state.index, state.goal = path, waypoints, 2, goal
+			state.progressPosition, state.progressAt = root.Position, os.clock()
+			state.blocked = path.Blocked:Connect(function(index)
+				if state.path ~= path or index < state.index then return end
+				state.generation = state.generation + 1
+				state.job, state.goal, state.nextPlan = nil, nil, 0
+				clearRoute()
+			end)
+		end)
+	end
+	function state.step(humanoid, root, targetRoot)
+		if state.root ~= root or state.targetRoot ~= targetRoot then
+			state.stop()
+			state.root, state.targetRoot = root, targetRoot
+		end
+		local now = os.clock()
+		if state.waypoints and state.progressPosition then
+			if (root.Position - state.progressPosition).Magnitude >= 0.75 then
+				state.progressPosition, state.progressAt = root.Position, now
+			elseif now - state.progressAt >= 1.5 then
+				state.generation = state.generation + 1
+				state.job, state.goal, state.nextPlan = nil, nil, 0
+				clearRoute()
+				if humanoid.FloorMaterial ~= Enum.Material.Air then humanoid.Jump = true end
+			end
+		end
+		if not state.job and now >= state.nextPlan
+			and (not state.waypoints or not state.goal or (targetRoot.Position - state.goal).Magnitude >= 6) then
+			plan(root, targetRoot)
+		end
+		if not state.waypoints then return nil end
+		local waypoint = state.waypoints[state.index]
+		while waypoint do
+			local offset = waypoint.Position - root.Position
+			if Vector3.new(offset.X, 0, offset.Z).Magnitude > 2 or math.abs(offset.Y) > 5 then break end
+			state.index = state.index + 1
+			waypoint = state.waypoints[state.index]
+		end
+		if not waypoint then
+			clearRoute()
+			state.goal = nil
+			return nil
+		end
+		if waypoint.Action == Enum.PathWaypointAction.Jump and state.jumpedIndex ~= state.index then
+			state.jumpedIndex = state.index
+			humanoid.Jump = true
+		end
+		return waypoint.Position
+	end
+	AineRuntime.onClose(state.stop)
+	return state
+end
 function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, isBusy)
 	local players = game:GetService("Players")
 	local runService = game:GetService("RunService")
 	local state = {auto = false}
+	local navigation = AineRuntime.createFollowNavigator()
 	local binding = "YARHMFollowCamera"
 	local function body(player)
 		local character = player and player.Character
@@ -406,7 +498,8 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if humanoid and root then return humanoid, root, character end
 	end
-	local function stopWalking()
+	local function stopWalking(keepRoute)
+		if not keepRoute then navigation.stop() end
 		if state.walkHumanoid then
 			pcall(function() state.walkHumanoid:Move(Vector3.zero, false) end)
 			state.walkHumanoid = nil
@@ -465,8 +558,11 @@ function AineRuntime.createFollowCamera(resolveAutoTarget, isAlive, spectator, i
 		if state.target then
 			local distance = (targetRoot.Position - root.Position).Magnitude
 			if distance > 4 then
-				state.walkHumanoid = humanoid
-				humanoid:MoveTo(targetRoot.Position)
+				local destination = navigation.step(humanoid, root, targetRoot)
+				if destination then
+					state.walkHumanoid = humanoid
+					humanoid:MoveTo(destination)
+				else stopWalking(true) end
 			else stopWalking() end
 		end
 		if spectator.target then return end
